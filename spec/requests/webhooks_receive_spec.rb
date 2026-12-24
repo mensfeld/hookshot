@@ -23,7 +23,7 @@ RSpec.describe "POST /webhooks/receive" do
 
       expect { perform_enqueued_jobs(only: RouteWebhookJob) }.to change(Delivery, :count).by(1)
       expect(Delivery.last).to have_attributes(webhook: Webhook.last, target: target, status: "pending")
-      expect(DispatchJob).to have_been_enqueued.with(Delivery.last.id)
+      expect(DispatchJob).to have_been_enqueued.with(Delivery.last.id, Delivery.last.target_id)
     end
   end
 

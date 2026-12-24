@@ -10,7 +10,8 @@ module Hookshot
     DEFAULTS = {
       "RETENTION_DAYS" => 30,
       "MAX_PAYLOAD_SIZE" => 1_048_576,
-      "JOB_CONCURRENCY" => 1
+      "JOB_CONCURRENCY" => 1,
+      "TARGET_CONCURRENCY" => 3
     }.freeze
 
     # Digits only, optionally grouped with underscores; no sign, whitespace, decimals or units.
@@ -33,6 +34,11 @@ module Hookshot
       # @return [Integer] Solid Queue worker processes for the default queue
       def job_concurrency
         fetch("JOB_CONCURRENCY")
+      end
+
+      # @return [Integer] maximum deliveries to one target at the same time
+      def target_concurrency
+        fetch("TARGET_CONCURRENCY")
       end
 
       # Checks every setting.

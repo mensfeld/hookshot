@@ -3,6 +3,10 @@ default: &default
     - polling_interval: 1
       batch_size: 500
   workers:
+    - queues: "routing"
+      threads: 3
+      processes: 1
+      polling_interval: 0.1
     - queues: "default"
       threads: 5
       processes: <%= Hookshot::Settings.job_concurrency %>

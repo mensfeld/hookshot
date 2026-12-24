@@ -5,11 +5,8 @@
 # write instead of one per target. Creating the deliveries here keeps bursts of webhooks from queueing on the
 # SQLite write lock long enough for senders to time out.
 class RouteWebhookJob < ApplicationJob
-  queue_as :default
-
-  # Runs before the dispatch jobs waiting in the same queue, so a burst is stored and routed first and the
-  # deliveries follow.
-  queue_with_priority(-10)
+  # Has its own workers in config/queue.yml, so deliveries to slow targets never hold up routing
+  queue_as :routing
 
   retry_on StandardError, wait: :polynomially_longer, attempts: 10
 

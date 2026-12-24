@@ -99,7 +99,7 @@ class Delivery < ApplicationRecord
 
     self.status = :pending
     clear_attribute_change(:status)
-    DispatchJob.perform_later(id)
+    DispatchJob.perform_later(id, target_id)
     true
   end
 end

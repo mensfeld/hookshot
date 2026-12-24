@@ -36,7 +36,7 @@ class WebhookDispatcher
     delivery = @webhook.deliveries.create!(target: target, status: :pending)
 
     if FilterEvaluator.new(@webhook, target).passes?
-      DispatchJob.perform_later(delivery.id)
+      DispatchJob.perform_later(delivery.id, target.id)
     else
       delivery.update!(status: :filtered)
     end

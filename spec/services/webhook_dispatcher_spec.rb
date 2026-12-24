@@ -120,9 +120,9 @@ RSpec.describe WebhookDispatcher do
         expect(delivery.status).to eq("pending")
       end
 
-      it "enqueues a dispatch job" do
+      it "enqueues a dispatch job with the target ID" do
         expect { dispatcher.dispatch_to_target(target) }
-          .to have_enqueued_job(DispatchJob)
+          .to have_enqueued_job(DispatchJob).with(kind_of(Integer), target.id)
       end
     end
 

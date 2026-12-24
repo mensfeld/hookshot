@@ -6,7 +6,8 @@ RSpec.describe Hookshot::Settings do
   {
     "RETENTION_DAYS" => [ :retention_days, 30 ],
     "MAX_PAYLOAD_SIZE" => [ :max_payload_size, 1_048_576 ],
-    "JOB_CONCURRENCY" => [ :job_concurrency, 1 ]
+    "JOB_CONCURRENCY" => [ :job_concurrency, 1 ],
+    "TARGET_CONCURRENCY" => [ :target_concurrency, 3 ]
   }.each do |name, (reader, default)|
     describe ".#{reader}" do
       around do |example|
@@ -66,6 +67,7 @@ RSpec.describe Hookshot::Settings do
       ENV["RETENTION_DAYS"] = "7"
       ENV["MAX_PAYLOAD_SIZE"] = "1_000_000"
       ENV["JOB_CONCURRENCY"] = "2"
+      ENV["TARGET_CONCURRENCY"] = "2"
 
       expect { load initializer }.not_to raise_error
     end
@@ -88,9 +90,22 @@ RSpec.describe Hookshot::Settings do
       ENV["JOB_CONCURRENCY"] = original
     end
 
-    let(:default_workers) do
-      config = YAML.safe_load(ERB.new(Rails.root.join("config/queue.yml").read).result, aliases: true)
-      config.dig("production", "workers").find { |worker| worker["queues"] == "default" }
+    let(:workers) do
+      YAML.safe_load(ERB.new(Rails.root.join("config/queue.yml").read).result, aliases: true).dig("production", "workers")
+    end
+    let(:default_workers) { workers.find { |worker| worker["queues"] == "default" } }
+
+    it "routes webhooks on worker threads that never deliver" do
+      routing = workers.select { |worker| worker["queues"] == RouteWebhookJob.new.queue_name }
+      delivering = workers.select { |worker| worker["queues"] == DispatchJob.new.queue_name }
+
+      expect(routing).to be_present
+      expect(delivering).to be_present
+      expect(routing & delivering).to be_empty
+    end
+
+    it "leaves delivery threads free when one target takes all its default slots" do
+      expect(described_class::DEFAULTS.fetch("TARGET_CONCURRENCY")).to be < default_workers["threads"]
     end
 
     it "runs JOB_CONCURRENCY processes for the default queue" do

@@ -25,10 +25,10 @@ RSpec.describe RetryFailedDeliveriesJob do
         expect(ready_delivery.reload.status).to eq("pending")
       end
 
-      it "enqueues DispatchJob for the delivery" do
+      it "enqueues DispatchJob for the delivery and its target" do
         expect {
           described_class.perform_now
-        }.to have_enqueued_job(DispatchJob).with(ready_delivery.id)
+        }.to have_enqueued_job(DispatchJob).with(ready_delivery.id, ready_delivery.target_id)
       end
 
       it "logs scheduled retry with attempt number" do
@@ -151,7 +151,7 @@ RSpec.describe RetryFailedDeliveriesJob do
       it "processes only ready deliveries" do
         expect {
           described_class.perform_now
-        }.to have_enqueued_job(DispatchJob).once.with(ready_delivery.id)
+        }.to have_enqueued_job(DispatchJob).once.with(ready_delivery.id, ready_delivery.target_id)
       end
     end
 
