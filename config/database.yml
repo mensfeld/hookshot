@@ -6,7 +6,8 @@
 #
 default: &default
   adapter: sqlite3
-  max_connections: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 } %>
+  # Covers the web server threads and the 8 delivery threads of a Solid Queue worker (config/queue.yml)
+  max_connections: <%= [ ENV.fetch("RAILS_MAX_THREADS", 5).to_i, 8 ].max %>
   timeout: 5000
 
 development:

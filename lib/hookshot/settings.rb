@@ -11,7 +11,7 @@ module Hookshot
       "RETENTION_DAYS" => 30,
       "MAX_PAYLOAD_SIZE" => 1_048_576,
       "JOB_CONCURRENCY" => 1,
-      "TARGET_CONCURRENCY" => 3
+      "TARGET_CONCURRENCY" => 5
     }.freeze
 
     # Digits only, optionally grouped with underscores; no sign, whitespace, decimals or units.

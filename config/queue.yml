@@ -8,7 +8,7 @@ default: &default
       processes: 1
       polling_interval: 0.1
     - queues: "default"
-      threads: 5
+      threads: 8
       processes: <%= Hookshot::Settings.job_concurrency %>
       polling_interval: 0.1
     - queues: "low"

@@ -7,7 +7,7 @@ RSpec.describe Hookshot::Settings do
     "RETENTION_DAYS" => [ :retention_days, 30 ],
     "MAX_PAYLOAD_SIZE" => [ :max_payload_size, 1_048_576 ],
     "JOB_CONCURRENCY" => [ :job_concurrency, 1 ],
-    "TARGET_CONCURRENCY" => [ :target_concurrency, 3 ]
+    "TARGET_CONCURRENCY" => [ :target_concurrency, 5 ]
   }.each do |name, (reader, default)|
     describe ".#{reader}" do
       around do |example|
@@ -84,10 +84,10 @@ RSpec.describe Hookshot::Settings do
 
   describe "config/queue.yml" do
     around do |example|
-      original = ENV.fetch("JOB_CONCURRENCY", nil)
+      originals = %w[JOB_CONCURRENCY RAILS_MAX_THREADS].index_with { |name| ENV.fetch(name, nil) }
       example.run
     ensure
-      ENV["JOB_CONCURRENCY"] = original
+      originals.each { |name, value| ENV[name] = value }
     end
 
     let(:workers) do
@@ -106,6 +106,18 @@ RSpec.describe Hookshot::Settings do
 
     it "leaves delivery threads free when one target takes all its default slots" do
       expect(described_class::DEFAULTS.fetch("TARGET_CONCURRENCY")).to be < default_workers["threads"]
+    end
+
+    { nil => 8, "3" => 8, "12" => 12 }.each do |web_threads, connections|
+      it "has a database connection for each worker thread with RAILS_MAX_THREADS=#{web_threads.inspect}" do
+        ENV["RAILS_MAX_THREADS"] = web_threads
+        databases = YAML.safe_load(ERB.new(Rails.root.join("config/database.yml").read).result, aliases: true)["production"]
+        threads = workers.pluck("threads").max
+
+        expect(databases.dig("primary", "max_connections")).to eq(connections).and be >= threads
+        # Solid Queue also needs a connection for polling and one for its heartbeat
+        expect(databases.dig("queue", "max_connections")).to be >= threads + 2
+      end
     end
 
     it "runs JOB_CONCURRENCY processes for the default queue" do
