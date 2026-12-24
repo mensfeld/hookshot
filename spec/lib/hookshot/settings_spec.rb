@@ -47,6 +47,31 @@ RSpec.describe Hookshot::Settings do
     end
   end
 
+  describe ".target_concurrency with several worker processes" do
+    around do |example|
+      originals = %w[JOB_CONCURRENCY TARGET_CONCURRENCY].index_with { |name| ENV.fetch(name, nil) }
+      example.run
+    ensure
+      originals.each { |name, value| ENV[name] = value }
+    end
+
+    { "1" => 5, "2" => 10, "3" => 10 }.each do |processes, limit|
+      it "defaults to #{limit} with JOB_CONCURRENCY=#{processes}" do
+        ENV["JOB_CONCURRENCY"] = processes
+        ENV.delete("TARGET_CONCURRENCY")
+
+        expect(described_class.target_concurrency).to eq(limit)
+      end
+    end
+
+    it "keeps an explicit TARGET_CONCURRENCY" do
+      ENV["JOB_CONCURRENCY"] = "3"
+      ENV["TARGET_CONCURRENCY"] = "12"
+
+      expect(described_class.target_concurrency).to eq(12)
+    end
+  end
+
   describe ".validate!" do
     it "passes when every setting is unset or valid" do
       expect { described_class.validate! }.not_to raise_error
@@ -104,8 +129,12 @@ RSpec.describe Hookshot::Settings do
       expect(routing & delivering).to be_empty
     end
 
-    it "leaves delivery threads free when one target takes all its default slots" do
-      expect(described_class::DEFAULTS.fetch("TARGET_CONCURRENCY")).to be < default_workers["threads"]
+    [ "1", "2", "3" ].each do |processes|
+      it "leaves delivery threads free when one target takes all its default slots with JOB_CONCURRENCY=#{processes}" do
+        ENV["JOB_CONCURRENCY"] = processes
+
+        expect(described_class.target_concurrency).to be < default_workers["threads"] * default_workers["processes"]
+      end
     end
 
     { nil => 8, "3" => 8, "12" => 12 }.each do |web_threads, connections|

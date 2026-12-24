@@ -78,7 +78,7 @@ rails server
 | `RETENTION_DAYS` | `30` | Days to retain webhook data before cleanup |
 | `MAX_PAYLOAD_SIZE` | `1048576` | Maximum webhook body size in bytes; larger bodies are rejected with `413` |
 | `JOB_CONCURRENCY` | `1` | Number of Solid Queue worker processes for the `default` queue, which delivers webhooks; each has 8 threads (see [Concurrency](#concurrency)) |
-| `TARGET_CONCURRENCY` | `5` | Maximum number of deliveries to one target at the same time (see [Concurrency](#concurrency)) |
+| `TARGET_CONCURRENCY` | `5` per `JOB_CONCURRENCY` process, at most `10` | Maximum number of deliveries to one target at the same time (see [Concurrency](#concurrency)) |
 
 `RETENTION_DAYS`, `MAX_PAYLOAD_SIZE`, `JOB_CONCURRENCY` and `TARGET_CONCURRENCY` must be positive integers (digits only; underscores such as `1_000_000` are allowed). Hookshot checks them at boot and refuses to start, with an error naming the variable and its value, when one is set to anything else (empty, `0`, negative, non-numeric or with a unit such as `10MB`). An unset variable keeps its default.
 
@@ -108,14 +108,15 @@ The Solid Queue workers are configured in `config/queue.yml`:
 - **Delivery**: the `default` queue sends webhooks to targets. It has `JOB_CONCURRENCY` worker processes with 8 threads
   each. A delivery holds a thread until the target answers or times out.
 - **Per-target limit**: at most `TARGET_CONCURRENCY` deliveries to one target run at the same time; the others wait
-  without holding a thread. Set it to the same value for the web server and Solid Queue. Keep it below the total number
-  of delivery threads, or one slow target can hold them all.
+  without holding a thread. When unset, the limit is 5 with one worker process and 10 with two or more. Set
+  `JOB_CONCURRENCY` and `TARGET_CONCURRENCY` to the same values for the web server and Solid Queue. Keep the limit below
+  the total number of delivery threads, or one slow target can hold them all.
 
 Several slow targets together can still hold every delivery thread and delay deliveries to other targets. If that
-happens, raise `JOB_CONCURRENCY`: each step adds one process with 8 more threads. To send more to one busy target at the
-same time, raise `TARGET_CONCURRENCY` too. To change the threads per process, edit `threads` in `config/queue.yml`. The
-`max_connections` values in `config/database.yml` must cover them: at least the number of threads for the primary
-database and 2 more for the `queue` database.
+happens, raise `JOB_CONCURRENCY`: each step adds one process with 8 more threads. To send more than 10 deliveries to one
+busy target at the same time, set `TARGET_CONCURRENCY`. To change the threads per process, edit `threads` in
+`config/queue.yml`. The `max_connections` values in `config/database.yml` must cover them: at least the number of
+threads for the primary database and 2 more for the `queue` database.
 
 ## Usage
 
