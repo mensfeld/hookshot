@@ -125,5 +125,127 @@ RSpec.describe HttpClient do
         expect(result.body).to be_nil
       end
     end
+
+    context "with a timeout longer than Net::HTTP's defaults" do
+      let(:client) { described_class.new(url: url, timeout: 90) }
+
+      before { stub_request(:post, url).to_return(status: 200) }
+
+      it "lets each phase of the request use the whole timeout" do
+        http = nil
+        allow(Net::HTTP).to receive(:new).and_wrap_original { |original, *args| http = original.call(*args) }
+
+        client.post(body: body, headers: headers)
+
+        expect(http).to have_attributes(open_timeout: 90, read_timeout: 90, write_timeout: 90)
+      end
+    end
+
+    context "with a real server" do
+      let(:url) { "http://127.0.0.1:#{server.addr[1]}/" }
+      let(:client) { described_class.new(url: url, timeout: 2) }
+      let(:server) { TCPServer.new("127.0.0.1", 0) }
+      # Ends when the client closes the connection
+      let!(:server_thread) do
+        Thread.new do
+          socket = server.accept
+          respond.call(socket)
+          socket.read
+        rescue Errno::EPIPE, Errno::ECONNRESET
+          nil
+        ensure
+          socket&.close
+        end
+      end
+
+      after do
+        server_thread.kill.join
+        server.close
+      end
+
+      shared_examples "a request over the time limit" do
+        it "fails with a timeout error when the limit is reached and closes the connection" do
+          started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          result = client.post(body: body, headers: headers)
+          elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+
+          expect(result).to have_attributes(success?: false, status_code: nil, body: nil, error: start_with("Timeout: "))
+          expect(elapsed).to be_between(1.9, 3)
+          expect(server_thread.join(2)).to eq(server_thread)
+        end
+      end
+
+      context "when the target drips the response body" do
+        let(:respond) do
+          lambda do |socket|
+            socket.write "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n"
+            6.times do
+              sleep 1
+              socket.write "x"
+            end
+          end
+        end
+
+        it_behaves_like "a request over the time limit"
+      end
+
+      context "when the target drips the response headers" do
+        let(:respond) do
+          lambda do |socket|
+            socket.write "HTTP/1.1 200 OK\r\n"
+            6.times do |index|
+              sleep 1
+              socket.write "X-Drip-#{index}: x\r\n"
+            end
+            socket.write "Content-Length: 0\r\n\r\n"
+          end
+        end
+
+        it_behaves_like "a request over the time limit"
+      end
+
+      context "when the target goes silent after a part of the response" do
+        let(:respond) do
+          lambda do |socket|
+            sleep 1.5
+            socket.write "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nx"
+          end
+        end
+
+        it_behaves_like "a request over the time limit"
+      end
+
+      context "when the target does not read the request" do
+        let(:body) { "x" * 20_000_000 }
+        let(:respond) { ->(_socket) { sleep 3 } }
+
+        it_behaves_like "a request over the time limit"
+      end
+
+      context "when the target does not answer the TLS handshake" do
+        let(:url) { "https://127.0.0.1:#{server.addr[1]}/" }
+        let(:respond) { ->(_socket) { } }
+
+        it_behaves_like "a request over the time limit"
+      end
+
+      context "when the target drips a response that ends within the limit" do
+        let(:respond) do
+          lambda do |socket|
+            socket.write "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n"
+            3.times do
+              sleep 0.2
+              socket.write "x"
+            end
+          end
+        end
+
+        it "returns the complete response" do
+          result = client.post(body: body, headers: headers)
+
+          expect(result).to have_attributes(success?: true, status_code: 200, body: "xxx", error: nil)
+        end
+      end
+    end
   end
 end
