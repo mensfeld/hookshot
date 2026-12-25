@@ -229,6 +229,19 @@ RSpec.describe HttpClient do
         it_behaves_like "a request over the time limit"
       end
 
+      context "when connecting takes a part of the limit and the target then stays silent" do
+        let(:respond) { ->(_socket) { } }
+
+        before do
+          allow(TCPSocket).to receive(:open).and_wrap_original do |original, *args, **options|
+            sleep 1.5
+            original.call(*args, **options)
+          end
+        end
+
+        it_behaves_like "a request over the time limit"
+      end
+
       context "when the target drips a response that ends within the limit" do
         let(:respond) do
           lambda do |socket|
