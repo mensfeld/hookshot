@@ -413,7 +413,7 @@ RSpec.describe "MCP server" do
         delivery = create(:delivery, :retryable, webhook: webhook, target: target)
         data = nil
 
-        expect { data, = call_tool("retry_dispatch", { id: delivery.id }) }.to have_enqueued_job(DispatchJob).with(delivery.id)
+        expect { data, = call_tool("retry_dispatch", { id: delivery.id }) }.to have_enqueued_job(DispatchJob).with(delivery.id, delivery.target_id)
         expect(data).to eq("id" => delivery.id, "queued" => true)
         expect(delivery.reload).to be_pending
       end

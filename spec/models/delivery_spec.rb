@@ -122,7 +122,7 @@ RSpec.describe Delivery do
     it "marks a retryable delivery pending and queues a dispatch" do
       delivery = create(:delivery, :retryable)
 
-      expect { expect(delivery.retry!).to be true }.to have_enqueued_job(DispatchJob).with(delivery.id)
+      expect { expect(delivery.retry!).to be true }.to have_enqueued_job(DispatchJob).with(delivery.id, delivery.target_id)
       expect(delivery).to be_pending
       expect(delivery).not_to be_changed
       expect(delivery.reload).to be_pending

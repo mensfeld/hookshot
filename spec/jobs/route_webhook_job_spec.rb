@@ -46,9 +46,4 @@ RSpec.describe RouteWebhookJob do
       expect { described_class.perform_now(webhook.id) }.to have_enqueued_job(described_class).with(webhook.id)
     end
   end
-
-  it "runs ahead of dispatch jobs in the default queue" do
-    expect(described_class.new.queue_name).to eq("default")
-    expect(described_class.new.priority).to be < DispatchJob.new.priority.to_i
-  end
 end

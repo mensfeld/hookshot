@@ -11,7 +11,14 @@ class DispatchJob < ApplicationJob
 
   queue_as :default
 
-  limits_concurrency to: 10, key: ->(_job) { "dispatch" }
+  # How long a delivery holds its slot when it never gives it back. Must exceed the longest delivery (a target's timeout
+  # goes up to 300 seconds and applies to the connect and to each read separately) plus the wait for a free thread:
+  # Solid Queue takes the slot when the job becomes ready, and an expired one lets more deliveries run than the limit.
+  SLOT_DURATION = 1.hour
+
+  # Jobs queued before 1.6.0 have no target ID and share one key
+  limits_concurrency to: Hookshot::Settings.target_concurrency, duration: SLOT_DURATION,
+    key: ->(_delivery_id, target_id = nil) { target_id }
 
   retry_on StandardError, attempts: Delivery::ACTIVEJOB_MAX_ATTEMPTS, wait: lambda { |executions|
     Delivery::RETRY_SCHEDULE[executions - 1] || 30.seconds
@@ -35,8 +42,9 @@ class DispatchJob < ApplicationJob
 
   # Performs the webhook delivery.
   # @param delivery_id [Integer] ID of the delivery record to process
+  # @param _target_id [Integer, nil] ID of the delivery's target, used only for the concurrency key
   # @return [void]
-  def perform(delivery_id)
+  def perform(delivery_id, _target_id = nil)
     delivery = Delivery.find(delivery_id)
     return if delivery.success? || delivery.filtered?
 

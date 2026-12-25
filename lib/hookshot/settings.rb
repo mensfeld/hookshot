@@ -6,12 +6,16 @@ module Hookshot
   # `1_000_000`); an unset variable keeps its default. Checked once at boot, so a bad value stops Hookshot from
   # starting instead of deleting every webhook, rejecting every body or stopping deliveries.
   module Settings
-    # Default value of each setting when its variable is unset.
+    # Default value of each setting when its variable is unset; for TARGET_CONCURRENCY, per worker process.
     DEFAULTS = {
       "RETENTION_DAYS" => 30,
       "MAX_PAYLOAD_SIZE" => 1_048_576,
-      "JOB_CONCURRENCY" => 1
+      "JOB_CONCURRENCY" => 1,
+      "TARGET_CONCURRENCY" => 5
     }.freeze
+
+    # Highest default of TARGET_CONCURRENCY, however many worker processes run.
+    MAX_DEFAULT_TARGET_CONCURRENCY = 10
 
     # Digits only, optionally grouped with underscores; no sign, whitespace, decimals or units.
     FORMAT = /\A\d+(?:_\d+)*\z/
@@ -33,6 +37,15 @@ module Hookshot
       # @return [Integer] Solid Queue worker processes for the default queue
       def job_concurrency
         fetch("JOB_CONCURRENCY")
+      end
+
+      # @return [Integer] maximum deliveries to one target at the same time; when unset, grows with the worker processes
+      #   up to MAX_DEFAULT_TARGET_CONCURRENCY
+      def target_concurrency
+        limit = fetch("TARGET_CONCURRENCY")
+        return limit if ENV.key?("TARGET_CONCURRENCY")
+
+        [ limit * job_concurrency, MAX_DEFAULT_TARGET_CONCURRENCY ].min
       end
 
       # Checks every setting.

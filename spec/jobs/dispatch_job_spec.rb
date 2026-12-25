@@ -14,13 +14,54 @@ RSpec.describe DispatchJob do
       expect(described_class.new.queue_name).to eq("default")
     end
 
-    it "can enqueue a job successfully without ArgumentError" do
-      # This test verifies the concurrency limit key lambda is properly defined
-      # The bug was: key: -> { "dispatch" } which raised ArgumentError when SolidQueue passed the job instance
-      # The fix: key: -> (_job) { "dispatch" } which accepts the job argument
-      expect {
-        described_class.perform_later(delivery.id)
-      }.to have_enqueued_job(described_class).with(delivery.id)
+    it "shares a concurrency key between deliveries to the same target" do
+      other_delivery = create(:delivery, target: target)
+
+      expect(described_class.new(other_delivery.id, target.id).concurrency_key)
+        .to eq(described_class.new(delivery.id, target.id).concurrency_key)
+    end
+
+    it "uses another concurrency key for another target" do
+      other_delivery = create(:delivery, webhook: webhook)
+
+      expect(described_class.new(other_delivery.id, other_delivery.target_id).concurrency_key)
+        .not_to eq(described_class.new(delivery.id, target.id).concurrency_key)
+    end
+
+    it "limits the deliveries per target to TARGET_CONCURRENCY" do
+      # The limit is read once, when the class loads, so this needs a new process
+      limit = IO.popen({ "TARGET_CONCURRENCY" => "7" },
+        [ Rails.root.join("bin/rails").to_s, "runner", "print DispatchJob.concurrency_limit" ], &:read)
+
+      expect(limit).to eq("7")
+    end
+
+    it "holds a slot longer than the slowest connect and read of a target" do
+      slowest_target = build(:target, timeout: 300)
+
+      expect(slowest_target).to be_valid
+      expect(described_class.concurrency_duration).to be > 2 * slowest_target.timeout
+    end
+  end
+
+  describe "a job queued without a target ID" do
+    before { stub_request(:post, target.url).to_return(status: 200) }
+
+    it "has a concurrency key and delivers" do
+      expect(described_class.new(delivery.id).concurrency_key).to be_present
+
+      described_class.perform_now(delivery.id)
+
+      expect(delivery.reload).to be_success
+    end
+  end
+
+  describe "a retry after a server error" do
+    before { stub_request(:post, target.url).to_return(status: 500) }
+
+    it "keeps the target ID, and with it the concurrency key" do
+      expect { described_class.perform_now(delivery.id, target.id) }
+        .to have_enqueued_job(described_class).with(delivery.id, target.id)
     end
   end
 
