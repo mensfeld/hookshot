@@ -183,7 +183,7 @@ Each target has:
 
 - **Name**: Identifier for the target
 - **URL**: Destination endpoint (an `http` or `https` URL)
-- **Timeout**: Request timeout in seconds (1-300)
+- **Timeout**: Time limit in seconds (1-300) for the whole request, from connecting to the last byte of the response
 - **Active**: Toggle to enable/disable delivery
 - **Custom Headers**: Additional headers to send with each request
 - **Endpoints**: The endpoints it receives webhooks from (a target without endpoints receives nothing)
