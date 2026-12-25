@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "net/http"
+require "timeout"
 require "uri"
 
 # HTTP client for making POST requests to target endpoints.
@@ -14,7 +15,8 @@ class HttpClient
 
   # Initializes a new HTTP client.
   # @param url [String] target URL to send requests to
-  # @param timeout [Integer] request timeout in seconds (default: 30)
+  # @param timeout [Integer] limit in seconds for the whole request, from connecting to the last byte of the response
+  #   (default: 30)
   def initialize(url:, timeout: 30)
     @uri = URI.parse(url)
     @timeout = timeout
@@ -28,14 +30,17 @@ class HttpClient
     http = build_http
     request = build_request(body, headers)
 
-    response = http.request(request)
+    # Net::HTTP's own timeouts restart on every socket operation, so a slowly dripping target never reaches them.
+    # The explicit class matters: without one, Timeout raises an exception that Net::HTTP does not rescue, and a
+    # deadline during the TLS handshake leaves the socket open.
+    response = Timeout.timeout(@timeout, Timeout::Error) { http.request(request) }
     Result.new(
       success?: response.code.to_i.between?(200, 299),
       status_code: response.code.to_i,
       body: truncate_body(response.body),
       error: nil
     )
-  rescue Net::OpenTimeout, Net::ReadTimeout => e
+  rescue Timeout::Error => e
     Result.new(success?: false, status_code: nil, body: nil, error: "Timeout: #{e.message}")
   rescue SocketError, Errno::ECONNREFUSED, Errno::EHOSTUNREACH => e
     Result.new(success?: false, status_code: nil, body: nil, error: "Connection error: #{e.message}")
@@ -52,6 +57,7 @@ class HttpClient
     http.use_ssl = @uri.scheme == "https"
     http.open_timeout = @timeout
     http.read_timeout = @timeout
+    http.write_timeout = @timeout
     http.verify_mode = OpenSSL::SSL::VERIFY_PEER if http.use_ssl?
     http
   end
