@@ -3,7 +3,8 @@ default: &default
     - polling_interval: 1
       batch_size: 500
   workers:
-    - queues: "routing"
+    # claimed only when routing is empty: captures never take a slot from routing
+    - queues: [ routing, errors ]
       threads: 3
       processes: 1
       polling_interval: 0.1

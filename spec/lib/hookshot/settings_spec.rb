@@ -120,13 +120,33 @@ RSpec.describe Hookshot::Settings do
     end
     let(:default_workers) { workers.find { |worker| worker["queues"] == "default" } }
 
+    def queues_of(worker)
+      Array(worker["queues"]).map(&:to_s)
+    end
+
     it "routes webhooks on worker threads that never deliver" do
-      routing = workers.select { |worker| worker["queues"] == RouteWebhookJob.new.queue_name }
-      delivering = workers.select { |worker| worker["queues"] == DispatchJob.new.queue_name }
+      routing = workers.select { |worker| queues_of(worker).include?(RouteWebhookJob.new.queue_name) }
+      delivering = workers.select { |worker| queues_of(worker).include?(DispatchJob.new.queue_name) }
 
       expect(routing).to be_present
       expect(delivering).to be_present
       expect(routing & delivering).to be_empty
+    end
+
+    it "captures errors on worker threads that never deliver" do
+      capturing = workers.select { |worker| queues_of(worker).include?(Admin::ErrorCaptureJob.new.queue_name) }
+      delivering = workers.select { |worker| queues_of(worker).include?(DispatchJob.new.queue_name) }
+
+      expect(capturing).to be_present
+      expect(capturing & delivering).to be_empty
+    end
+
+    it "claims routing jobs before error captures on the same worker" do
+      queues = queues_of(workers.find { |worker| queues_of(worker).include?(RouteWebhookJob.new.queue_name) })
+      capture = Admin::ErrorCaptureJob.new.queue_name
+
+      expect(queues).to include(capture)
+      expect(queues.index(RouteWebhookJob.new.queue_name)).to be < queues.index(capture)
     end
 
     [ "1", "2", "3" ].each do |processes|
