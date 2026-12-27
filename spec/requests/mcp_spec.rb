@@ -426,6 +426,18 @@ RSpec.describe "MCP server" do
         expect(error).to be true
         expect(data["error"]).to include("cannot be retried")
       end
+
+      it "refuses deliveries whose target is inactive" do
+        delivery = create(:delivery, :retryable, webhook: webhook, target: create(:target, :inactive))
+        result = nil
+
+        expect { result = call_tool("retry_dispatch", { id: delivery.id }) }.not_to have_enqueued_job(DispatchJob)
+
+        data, error = result
+        expect(error).to be true
+        expect(data["error"]).to include("cannot be retried")
+        expect(delivery.reload).to be_failed
+      end
     end
   end
 end

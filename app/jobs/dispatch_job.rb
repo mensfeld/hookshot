@@ -12,7 +12,7 @@ class DispatchJob < ApplicationJob
   queue_as :default
 
   # How long a delivery holds its slot when it never gives it back. Must exceed the longest delivery (a target's timeout
-  # goes up to 300 seconds and applies to the connect and to each read separately) plus the wait for a free thread:
+  # goes up to 300 seconds and covers the whole request) plus the wait for a free thread:
   # Solid Queue takes the slot when the job becomes ready, and an expired one lets more deliveries run than the limit.
   SLOT_DURATION = 1.hour
 
@@ -48,9 +48,9 @@ class DispatchJob < ApplicationJob
     delivery = Delivery.find(delivery_id)
     return if delivery.success? || delivery.filtered?
 
-    # The target was deleted after this job was queued: there is nowhere to deliver to
-    if delivery.target.nil?
-      delivery.update!(status: :failed, error_message: "Target was deleted", next_retry_at: nil)
+    reason = skip_reason(delivery)
+    if reason
+      delivery.update!(status: :failed, error_message: reason, next_retry_at: nil)
       return
     end
 
@@ -73,6 +73,17 @@ class DispatchJob < ApplicationJob
   end
 
   private
+
+  # Why this delivery must not be attempted: its target can be deleted or deactivated after the job is queued.
+  # A delivery marked for this reason keeps no next_retry_at, so re-activating the target does not resend it.
+  # @param delivery [Delivery] the delivery about to be attempted
+  # @return [String, nil] the reason to mark it failed, or nil when it can be attempted
+  def skip_reason(delivery)
+    return "Target was deleted" if delivery.target.nil?
+    return "Target was inactive" unless delivery.target.active?
+
+    nil
+  end
 
   # Executes the HTTP dispatch to the target.
   # @param delivery [Delivery] contains webhook data and target configuration

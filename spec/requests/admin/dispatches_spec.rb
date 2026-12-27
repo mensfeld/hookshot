@@ -57,6 +57,15 @@ RSpec.describe "Admin Dispatches" do
 
       expect(response).to have_http_status(:ok)
     end
+
+    it "offers no retry button for a delivery whose target is inactive" do
+      delivery = create(:delivery, :retryable, target: create(:target, :inactive))
+
+      get "/admin/dispatches/#{delivery.id}", headers: auth_headers
+
+      expect(response).to have_http_status(:ok)
+      expect(Nokogiri::HTML(response.body).css("form[action$='/retry']")).to be_empty
+    end
   end
 
   describe "POST /admin/dispatches/:id/retry" do
@@ -95,6 +104,20 @@ RSpec.describe "Admin Dispatches" do
         expect(flash[:alert]).to be_present
       end
     end
+
+    context "with a delivery whose target is inactive" do
+      let(:target) { create(:target, :inactive) }
+      let(:delivery) { create(:delivery, webhook: webhook, target: target, status: :failed, attempts: 1) }
+
+      it "shows alert, does not retry and leaves the delivery failed" do
+        expect { post "/admin/dispatches/#{delivery.id}/retry", headers: auth_headers }
+          .not_to have_enqueued_job(DispatchJob)
+
+        expect(response).to redirect_to(admin_dispatch_path(delivery))
+        expect(flash[:alert]).to be_present
+        expect(delivery.reload).to be_failed
+      end
+    end
   end
 
   describe "bulk retry controls on GET /admin/dispatches" do
@@ -102,6 +125,7 @@ RSpec.describe "Admin Dispatches" do
     let(:other_target) { create(:target, name: "Other") }
     let!(:retryable) { create(:delivery, :retryable, target: target) }
     let!(:other_retryable) { create(:delivery, :retryable, target: other_target) }
+    let!(:inactive_retryable) { create(:delivery, :retryable, target: create(:target, name: "Paused", active: false)) }
     let!(:exhausted) { create(:delivery, status: :failed, attempts: Delivery::MAX_TOTAL_ATTEMPTS, target: target) }
     let!(:succeeded) { create(:delivery, :success, target: target) }
 
@@ -166,6 +190,7 @@ RSpec.describe "Admin Dispatches" do
     let!(:first) { create(:delivery, :retryable, target: target) }
     let!(:second) { create(:delivery, :retryable, target: target) }
     let!(:untouched) { create(:delivery, :retryable, target: target) }
+    let!(:inactive) { create(:delivery, :retryable, target: create(:target, :inactive)) }
     let!(:succeeded) { create(:delivery, :success, target: target) }
 
     def retry_selected(ids, **extra)
@@ -193,6 +218,14 @@ RSpec.describe "Admin Dispatches" do
       expect(first.reload).to be_pending
       expect(succeeded.reload).to be_success
       expect(flash[:notice]).to eq("Queued 1 dispatch for retry. Skipped 2 that are no longer retryable.")
+    end
+
+    it "skips a selected delivery whose target is inactive" do
+      retry_selected([ first.id, inactive.id ])
+
+      expect(first.reload).to be_pending
+      expect(inactive.reload).to be_failed
+      expect(flash[:notice]).to eq("Queued 1 dispatch for retry. Skipped 1 that is no longer retryable.")
     end
 
     it "ignores duplicate and blank ids" do
@@ -234,6 +267,7 @@ RSpec.describe "Admin Dispatches" do
     let(:other_target) { create(:target) }
     let!(:failed_deliveries) { create_list(:delivery, 3, :retryable, target: target) }
     let!(:other_failed) { create(:delivery, :retryable, target: other_target) }
+    let!(:inactive_failed) { create(:delivery, :retryable, target: create(:target, :inactive)) }
     let!(:exhausted) { create(:delivery, status: :failed, attempts: Delivery::MAX_TOTAL_ATTEMPTS, target: target) }
     let!(:succeeded) { create(:delivery, :success, target: target) }
 
@@ -257,6 +291,12 @@ RSpec.describe "Admin Dispatches" do
 
     it "retries across all targets without a target filter" do
       expect { post "/admin/dispatches/retry_all", headers: auth_headers }.to have_enqueued_job(DispatchJob).exactly(4).times
+    end
+
+    it "leaves the delivery of an inactive target failed" do
+      post "/admin/dispatches/retry_all", headers: auth_headers
+
+      expect(inactive_failed.reload).to be_failed
     end
 
     it "does nothing when the status filter excludes failed deliveries" do
