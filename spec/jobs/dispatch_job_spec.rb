@@ -276,6 +276,8 @@ RSpec.describe DispatchJob do
       end
 
       it "stores the real wait of each ActiveJob retry, matching the rescheduled job" do
+        # a second delivery in the table, in another phase: the stage read must use this delivery's own row
+        create(:delivery, webhook: webhook, retry_stage: :recurring_job_phase)
         described_class.perform_later(delivery.id)
 
         [ 30, 120, 300, 900 ].each do |wait|
