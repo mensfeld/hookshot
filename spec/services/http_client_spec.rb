@@ -55,6 +55,122 @@ RSpec.describe HttpClient do
       end
     end
 
+    context "with 3xx responses" do
+      [ 300, 301, 302, 303, 304, 307, 308 ].each do |status|
+        it "returns a failure result naming the status and Location for #{status}" do
+          stub_request(:post, url)
+            .to_return(status: status, headers: { "Location" => "https://new.example.com/hook" })
+
+          result = client.post(body: body, headers: headers)
+
+          expect(result.success?).to be false
+          expect(result.status_code).to eq(status)
+          expect(result.error).to eq("redirect (3xx) not followed: #{status} https://new.example.com/hook")
+        end
+      end
+
+      [ 299, 400 ].each do |status|
+        it "returns no error for #{status}" do
+          stub_request(:post, url)
+            .to_return(status: status, headers: { "Location" => "https://new.example.com/hook" })
+
+          result = client.post(body: body, headers: headers)
+
+          expect(result.error).to be_nil
+        end
+      end
+    end
+
+    context "with a redirect Location" do
+      before do
+        stub_request(:post, url)
+          .to_return(status: 302, headers: { "Location" => location })
+      end
+
+      context "when it is an absolute URL" do
+        let(:location) { "https://new.example.com:8443/hook" }
+
+        it "keeps the scheme, host, port and path" do
+          result = client.post(body: body, headers: headers)
+
+          expect(result.error).to eq("redirect (3xx) not followed: 302 https://new.example.com:8443/hook")
+        end
+      end
+
+      context "when it is relative" do
+        let(:location) { "/new/hook" }
+
+        it "keeps it relative" do
+          result = client.post(body: body, headers: headers)
+
+          expect(result.error).to eq("redirect (3xx) not followed: 302 /new/hook")
+        end
+      end
+
+      context "when it carries userinfo, query or fragment" do
+        let(:location) { "https://user:pass@new.example.com/hook?token=abc#frag" }
+
+        it "drops all three" do
+          result = client.post(body: body, headers: headers)
+
+          expect(result.error).to eq("redirect (3xx) not followed: 302 https://new.example.com/hook")
+        end
+      end
+
+      context "when it is empty" do
+        let(:location) { "" }
+
+        it "names only the status" do
+          result = client.post(body: body, headers: headers)
+
+          expect(result.error).to eq("redirect (3xx) not followed: 302")
+        end
+      end
+
+      context "when nothing is left after dropping the query" do
+        let(:location) { "?x=1" }
+
+        it "names only the status" do
+          result = client.post(body: body, headers: headers)
+
+          expect(result.error).to eq("redirect (3xx) not followed: 302")
+        end
+      end
+
+      context "when it is longer than 200 characters" do
+        let(:location) { "https://new.example.com/" + ("x" * 300) }
+
+        it "truncates it" do
+          result = client.post(body: body, headers: headers)
+
+          expect(result.error).to eq("redirect (3xx) not followed: 302 " + ("https://new.example.com/" + ("x" * 300)).truncate(200))
+        end
+      end
+
+      context "when it cannot be parsed" do
+        let(:location) { "http://a.example.com/x, http://b.example.com/y" }
+
+        it "says the Location is invalid without echoing it" do
+          result = client.post(body: body, headers: headers)
+
+          expect(result.error).to eq("redirect (3xx) not followed: 302 (invalid Location)")
+        end
+      end
+    end
+
+    context "with a redirect without a Location header" do
+      before do
+        stub_request(:post, url)
+          .to_return(status: 302)
+      end
+
+      it "names only the status" do
+        result = client.post(body: body, headers: headers)
+
+        expect(result.error).to eq("redirect (3xx) not followed: 302")
+      end
+    end
+
     context "with timeout" do
       before do
         stub_request(:post, url).to_timeout
@@ -257,6 +373,24 @@ RSpec.describe HttpClient do
           result = client.post(body: body, headers: headers)
 
           expect(result).to have_attributes(success?: true, status_code: 200, body: "xxx", error: nil)
+        end
+      end
+
+      context "when the target answers with a redirect whose Location has non-ASCII bytes" do
+        let(:respond) do
+          lambda do |socket|
+            socket.write "HTTP/1.1 302 Found\r\nLocation: http://example.com/\xC3\xA9\r\nContent-Length: 0\r\n\r\n"
+          end
+        end
+
+        it "fails without echoing the Location" do
+          result = client.post(body: body, headers: headers)
+
+          expect(result).to have_attributes(
+            success?: false,
+            status_code: 302,
+            error: "redirect (3xx) not followed: 302 (invalid Location)"
+          )
         end
       end
     end

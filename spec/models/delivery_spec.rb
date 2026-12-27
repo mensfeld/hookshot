@@ -90,11 +90,25 @@ RSpec.describe Delivery do
       expect(delivery.reload.last_retry_at).to be_within(1.second).of(Time.current)
     end
 
-    it "calculates and sets next_retry_at based on retry schedule" do
-      before_time = Time.current
-      delivery.increment_attempts!
-      expected_time = before_time + described_class::RETRY_SCHEDULE[1]
-      expect(delivery.reload.next_retry_at).to be_within(2.seconds).of(expected_time)
+    context "in the ActiveJob phase" do
+      it "keeps no next retry time: the dispatch job stores the real wait after the attempt" do
+        delivery.update!(next_retry_at: 1.hour.from_now)
+
+        delivery.increment_attempts!
+
+        expect(delivery.reload.next_retry_at).to be_nil
+      end
+    end
+
+    context "in the recurring job phase" do
+      let(:delivery) { create(:delivery, attempts: 5, retry_stage: :recurring_job_phase) }
+
+      it "calculates and sets next_retry_at based on retry schedule" do
+        before_time = Time.current
+        delivery.increment_attempts!
+        expected_time = before_time + described_class::RETRY_SCHEDULE[6]
+        expect(delivery.reload.next_retry_at).to be_within(2.seconds).of(expected_time)
+      end
     end
   end
 
@@ -230,6 +244,15 @@ RSpec.describe Delivery do
     end
   end
 
+  describe ".activejob_retry_wait" do
+    it "returns the wait before each ActiveJob retry" do
+      expect(described_class.activejob_retry_wait(1)).to eq(30.seconds)
+      expect(described_class.activejob_retry_wait(2)).to eq(2.minutes)
+      expect(described_class.activejob_retry_wait(3)).to eq(5.minutes)
+      expect(described_class.activejob_retry_wait(4)).to eq(15.minutes)
+    end
+  end
+
   describe "#calculate_next_retry!" do
     let(:delivery) { build(:delivery, attempts: 2) }
 
@@ -240,10 +263,10 @@ RSpec.describe Delivery do
       expect(delivery.next_retry_at).to be_within(2.seconds).of(expected_time)
     end
 
-    context "when attempts exceed max" do
-      let(:delivery) { build(:delivery, attempts: 10) }
+    context "when attempts reach the maximum" do
+      let(:delivery) { build(:delivery, attempts: 10, next_retry_at: 1.hour.from_now) }
 
-      it "does not set next_retry_at" do
+      it "clears next_retry_at" do
         delivery.calculate_next_retry!
         expect(delivery.next_retry_at).to be_nil
       end
