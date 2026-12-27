@@ -2,7 +2,9 @@ module Admin
   # Background job for capturing application errors asynchronously.
   # Prevents error capture failures from affecting the main application flow.
   class ErrorCaptureJob < ApplicationJob
-    queue_as :default
+    # Runs on the routing worker in config/queue.yml: slow delivery threads never delay error capture; routing
+    # is claimed first and a running capture (one short database write) keeps its thread until it ends
+    queue_as :errors
     discard_on StandardError  # Prevent retry loops
 
     # Captures an error by reconstructing the exception and calling the capture service.

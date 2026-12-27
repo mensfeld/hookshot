@@ -3,6 +3,12 @@
 require "rails_helper"
 
 RSpec.describe Admin::ErrorCaptureJob do
+  describe "job configuration" do
+    it "has correct queue configuration" do
+      expect(described_class.new.queue_name).to eq("errors")
+    end
+  end
+
   describe "#perform" do
     let(:error_class) { "StandardError" }
     let(:error_message) { "Test error" }
