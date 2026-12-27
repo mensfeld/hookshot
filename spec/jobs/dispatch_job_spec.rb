@@ -36,11 +36,11 @@ RSpec.describe DispatchJob do
       expect(limit).to eq("7")
     end
 
-    it "holds a slot longer than the slowest connect and read of a target" do
+    it "holds a slot longer than the longest request to a target" do
       slowest_target = build(:target, timeout: 300)
 
       expect(slowest_target).to be_valid
-      expect(described_class.concurrency_duration).to be > 2 * slowest_target.timeout
+      expect(described_class.concurrency_duration).to be > slowest_target.timeout
     end
   end
 
@@ -197,6 +197,25 @@ RSpec.describe DispatchJob do
 
         expect(a_request(:post, target.url)).not_to have_been_made
         expect(delivery.reload).to have_attributes(status: "failed", error_message: "Target was deleted", next_retry_at: nil)
+      end
+    end
+
+    context "when the target was deactivated after the job was queued" do
+      let(:delivery) do
+        create(:delivery, webhook: webhook, target: target, status: :failed, attempts: 2, next_retry_at: 1.hour.from_now)
+      end
+
+      before { target.update!(active: false) }
+
+      it "marks the delivery failed without making a request, using an attempt or scheduling a retry" do
+        stub_request(:post, target.url)
+
+        expect { described_class.perform_now(delivery.id, target.id) }.not_to have_enqueued_job(described_class)
+
+        expect(WebMock).not_to have_requested(:post, target.url)
+        expect(delivery.reload).to have_attributes(
+          status: "failed", error_message: "Target was inactive", next_retry_at: nil, attempts: 2
+        )
       end
     end
 
@@ -406,6 +425,83 @@ RSpec.describe DispatchJob do
         expect(delivery.status_code).to eq(404)
         expect(delivery.next_retry_at).to be_nil
         expect(Delivery.ready_for_retry).not_to include(delivery)
+      end
+    end
+
+    context "when the target is deactivated while an ActiveJob retry is scheduled" do
+      before do
+        stub_request(:post, target.url)
+          .to_return(status: 503, body: "Service Unavailable")
+      end
+
+      it "marks the delivery failed when the retry runs and stops retrying" do
+        described_class.perform_now(delivery.id, target.id)
+        target.update!(active: false)
+
+        perform_enqueued_jobs while enqueued_jobs.any?
+
+        expect(enqueued_jobs).to be_empty
+        expect(WebMock).to have_requested(:post, target.url).once
+        expect(delivery.reload).to have_attributes(
+          status: "failed", attempts: 1, error_message: "Target was inactive", next_retry_at: nil
+        )
+      end
+    end
+
+    context "when the target is deactivated while a recurring retry is scheduled" do
+      let(:delivery) do
+        create(:delivery, webhook: webhook, target: target, status: :failed, attempts: 6,
+          retry_stage: :recurring_job_phase, next_retry_at: 1.hour.ago)
+      end
+
+      before do
+        delivery
+        stub_request(:post, target.url)
+          .to_return(status: 200, body: "ok")
+      end
+
+      it "marks the delivery failed when the retry runs and does not resend it after re-activation" do
+        target.update!(active: false)
+
+        RetryFailedDeliveriesJob.perform_now
+        perform_enqueued_jobs while enqueued_jobs.any?
+
+        expect(WebMock).not_to have_requested(:post, target.url)
+        expect(delivery.reload).to have_attributes(
+          status: "failed", attempts: 6, error_message: "Target was inactive", next_retry_at: nil
+        )
+
+        target.update!(active: true)
+        travel 2.days
+        RetryFailedDeliveriesJob.perform_now
+
+        expect(enqueued_jobs).to be_empty
+        expect(WebMock).not_to have_requested(:post, target.url)
+      end
+
+      it "sends it when the target is active again before the retry is due" do
+        target.update!(active: false)
+        target.update!(active: true)
+
+        RetryFailedDeliveriesJob.perform_now
+        perform_enqueued_jobs while enqueued_jobs.any?
+
+        expect(WebMock).to have_requested(:post, target.url).once
+        expect(delivery.reload).to have_attributes(status: "success", attempts: 7)
+      end
+
+      it "can be retried manually once the target is active again" do
+        target.update!(active: false)
+        RetryFailedDeliveriesJob.perform_now
+        perform_enqueued_jobs while enqueued_jobs.any?
+
+        target.update!(active: true)
+
+        expect { delivery.retry! }.to have_enqueued_job(DispatchJob).with(delivery.id, target.id)
+        perform_enqueued_jobs while enqueued_jobs.any?
+
+        expect(WebMock).to have_requested(:post, target.url).once
+        expect(delivery.reload).to have_attributes(status: "success", attempts: 7)
       end
     end
 

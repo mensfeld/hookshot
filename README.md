@@ -161,12 +161,12 @@ claude mcp add --transport http hookshot https://hookshot.example.com/mcp \
 | `list_verification_providers` | List the registered signature verification providers |
 | `set_endpoint_verification` | Set an endpoint's verification provider and secrets, or turn verification off |
 | `list_targets` | List targets with their endpoints and 24h success rate (custom headers are not shown) |
-| `set_target_active` | Activate or deactivate a target |
+| `set_target_active` | Activate or deactivate a target; queued and retrying deliveries are marked failed when their next attempt is due (see [Retry Behavior](#retry-behavior)) |
 | `list_webhooks` | List webhooks, newest first, by endpoint and search text |
 | `get_webhook` | Show a webhook with headers, payload (first 10 KB) and deliveries |
 | `replay_webhook` | Replay a webhook to the active targets of its endpoint |
 | `list_dispatches` | List deliveries by status and target |
-| `retry_dispatch` | Queue a failed delivery for retry |
+| `retry_dispatch` | Queue a failed delivery with an active target for retry |
 
 `list_webhooks` and `list_dispatches` return 20 records by default and at most 100 (`limit`); `list_endpoints` and
 `list_targets` return every record. Requests with an `Origin` header naming another origin, or an unsupported
@@ -184,7 +184,8 @@ Each target has:
 - **Name**: Identifier for the target
 - **URL**: Destination endpoint (an `http` or `https` URL)
 - **Timeout**: Time limit in seconds (1-300) for the whole request, from connecting to the last byte of the response
-- **Active**: Toggle to enable/disable delivery
+- **Active**: Toggle to enable/disable delivery. An inactive target receives no new deliveries, and its queued and
+  retrying deliveries are marked failed when their next attempt is due (see [Retry Behavior](#retry-behavior))
 - **Custom Headers**: Additional headers to send with each request
 - **Endpoints**: The endpoints it receives webhooks from (a target without endpoints receives nothing)
 - **Filters**: Rules to determine which webhooks to deliver
@@ -378,9 +379,15 @@ Failed deliveries are retried with exponential backoff:
 - Client errors (4xx) are not retried
 - Server errors (5xx) and timeouts are retried
 
-Failed deliveries with attempts left can also be retried manually from the Dispatches page: individually, by
-selecting rows (shift-click selects a range) and using **Retry selected**, or with **Retry all matching**, which
-queues every retryable delivery for the current status and target filters across all pages (up to 1000 per click).
+A delivery is never sent while its target is inactive. When its next attempt comes due, it is marked failed with
+"Target was inactive" and gets no further automatic retries; re-activating the target does not resend it. A delivery
+whose next attempt is not yet due keeps its schedule if the target is active again by then. Deliveries of an inactive
+target cannot be retried manually until the target is active again.
+
+Failed deliveries with attempts left and an active target can also be retried manually from the Dispatches page:
+individually, by selecting rows (shift-click selects a range) and using **Retry selected**, or with **Retry all
+matching**, which queues every retryable delivery for the current status and target filters across all pages (up to
+1000 per click).
 
 ## Docker Deployment
 
