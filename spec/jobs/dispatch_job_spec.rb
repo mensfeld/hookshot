@@ -445,6 +445,21 @@ RSpec.describe DispatchJob do
         delivery.transition_to_recurring_phase!
       end
 
+      it "reads the delivery once, because a recurring job phase copy needs no second look" do
+        # The job reads the retry stage from the database only for a copy loaded in the ActiveJob phase; a row
+        # never moves back, so a copy loaded in the recurring job phase is already past that question.
+        reads = []
+        handler = proc do |_name, _started, _finished, _unique_id, payload|
+          reads << payload[:sql] if payload[:sql].start_with?('SELECT "deliveries"')
+        end
+
+        ActiveSupport::Notifications.subscribed(handler, "sql.active_record") do
+          described_class.perform_now(delivery.id)
+        end
+
+        expect(reads.size).to eq(1)
+      end
+
       def run_due_retry
         travel_to(delivery.reload.next_retry_at, with_usec: true)
         RetryFailedDeliveriesJob.perform_now

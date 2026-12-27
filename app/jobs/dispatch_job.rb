@@ -142,15 +142,16 @@ class DispatchJob < ApplicationJob
   end
 
   # Whether ActiveJob still owns the next attempt of this delivery: this job has an execution left, and the row
-  # is still in the ActiveJob phase. The phase is read from the database, not from the copy loaded before the
-  # request: a manual retry can run its own attempt during this request and move the row to the recurring job
-  # phase. Storing the ActiveJob wait then would make the recurring job and ActiveJob queue a send each.
+  # is still in the ActiveJob phase. The phase of a copy loaded in the ActiveJob phase is read from the database,
+  # not from that copy: a manual retry can run its own attempt during this request and move the row to the
+  # recurring job phase. Storing the ActiveJob wait then would make the recurring job and ActiveJob queue a send
+  # each. A copy loaded in the recurring job phase needs no read: nothing moves a row back.
   # @param delivery [Delivery] the delivery just attempted
   # @return [Boolean] true when this job's retry_on reschedules the next attempt
   def activejob_retry_coming?(delivery)
-    return false if executions >= Delivery::ACTIVEJOB_MAX_ATTEMPTS
+    return false if delivery.recurring_job_phase? || executions >= Delivery::ACTIVEJOB_MAX_ATTEMPTS
 
-    Delivery.where(id: delivery.id, retry_stage: :activejob_phase).exists?
+    Delivery.where(id: delivery.id).pick(:retry_stage) == "activejob_phase"
   end
 
   # Checks whether the response is a client error.
