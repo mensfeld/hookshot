@@ -109,7 +109,7 @@ class HttpClient
   # @param location [String, nil] the raw header value
   # @return [String, nil] the kept part, empty when there is nothing to show, nil when the value cannot be parsed
   def public_location(location)
-    return "" if location.nil? || location.empty?
+    return "" if location.nil?
 
     begin
       URI.parse(location)
