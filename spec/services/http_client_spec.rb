@@ -56,7 +56,7 @@ RSpec.describe HttpClient do
     end
 
     context "with 3xx responses" do
-      [ 300, 301, 302, 303, 304, 307, 308 ].each do |status|
+      [ 300, 301, 302, 303, 304, 307, 308, 399 ].each do |status|
         it "returns a failure result naming the status and Location for #{status}" do
           stub_request(:post, url)
             .to_return(status: status, headers: { "Location" => "https://new.example.com/hook" })
