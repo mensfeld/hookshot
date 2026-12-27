@@ -341,7 +341,8 @@ RSpec.describe DispatchJob do
 
       it "stores the redirect message and retries without following the redirect" do
         described_class.perform_later(delivery.id)
-        perform_enqueued_jobs(at: Time.current)
+        expect { perform_enqueued_jobs(at: Time.current) }
+          .to have_enqueued_job(described_class).once
 
         expect(delivery.reload).to have_attributes(
           status: "failed",
@@ -349,7 +350,6 @@ RSpec.describe DispatchJob do
           error_message: "redirect (3xx) not followed: 302 https://new.example.com/hook",
           next_retry_at: be_within(1.second).of(Time.current + 30.seconds)
         )
-        expect(enqueued_jobs).to be_one
         expect(WebMock).not_to have_requested(:post, "https://new.example.com/hook")
       end
     end
