@@ -127,7 +127,7 @@ class DispatchJob < ApplicationJob
     if result.success? || client_error?(result)
       # Without a next_retry_at, RetryFailedDeliveriesJob does not pick up a delivery in the recurring job phase
       delivery.next_retry_at = nil
-    elsif delivery.activejob_phase? && executions < Delivery::ACTIVEJOB_MAX_ATTEMPTS
+    elsif activejob_retry_coming?(delivery)
       # The time retry_on reschedules this job for; ActiveJob counts the wait from this failure, after the request
       delivery.next_retry_at = Time.current + Delivery.activejob_retry_wait(executions)
     end
@@ -139,6 +139,18 @@ class DispatchJob < ApplicationJob
       error_message: result.error,
       dispatched_at: Time.current
     )
+  end
+
+  # Whether ActiveJob still owns the next attempt of this delivery: this job has an execution left, and the row
+  # is still in the ActiveJob phase. The phase is read from the database, not from the copy loaded before the
+  # request: a manual retry can run its own attempt during this request and move the row to the recurring job
+  # phase. Storing the ActiveJob wait then would make the recurring job and ActiveJob queue a send each.
+  # @param delivery [Delivery] the delivery just attempted
+  # @return [Boolean] true when this job's retry_on reschedules the next attempt
+  def activejob_retry_coming?(delivery)
+    return false if executions >= Delivery::ACTIVEJOB_MAX_ATTEMPTS
+
+    Delivery.where(id: delivery.id, retry_stage: :activejob_phase).exists?
   end
 
   # Checks whether the response is a client error.

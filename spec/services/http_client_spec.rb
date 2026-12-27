@@ -117,6 +117,16 @@ RSpec.describe HttpClient do
         end
       end
 
+      context "when it is protocol-relative with userinfo" do
+        let(:location) { "//user:pass@new.example.com/hook?token=abc" }
+
+        it "drops the userinfo and the query, scheme-less host kept" do
+          result = client.post(body: body, headers: headers)
+
+          expect(result.error).to eq("redirect (3xx) not followed: 302 //new.example.com/hook")
+        end
+      end
+
       context "when it is empty" do
         let(:location) { "" }
 

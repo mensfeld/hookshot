@@ -318,6 +318,60 @@ RSpec.describe DispatchJob do
         expect { RetryFailedDeliveriesJob.perform_now }.not_to change { enqueued_jobs.size }
       end
 
+      it "stores no retry time when the last execution ends with fewer counted attempts" do
+        # An execution that fails before the attempt is counted adds an execution without an attempt. The fifth
+        # execution then ends with four attempts: ActiveJob has no retry left, so no retry time may be stored.
+        finds = 0
+        allow(Delivery).to receive(:find).and_wrap_original do |original, *args|
+          finds += 1
+          raise ActiveRecord::StatementTimeout, "lock wait timeout" if finds == 1
+
+          original.call(*args)
+        end
+
+        described_class.perform_later(delivery.id)
+        begin
+          perform_enqueued_jobs while enqueued_jobs.any?
+        rescue DispatchJob::ServerError
+          nil
+        end
+
+        expect(Delivery.find_by(id: delivery.id).next_retry_at).to be_nil
+      end
+
+      it "keeps the recurring wait when a manual retry ends after the last ActiveJob attempt" do
+        # Job A runs the last ActiveJob attempt while a manual retry (job B) is in flight: A's request finishes
+        # first and moves the row to the recurring job phase, then B's own attempt ends. B must not replace the
+        # recurring wait with its ActiveJob wait, or the recurring job and ActiveJob both queue a send.
+        last_attempt = described_class.new(delivery.id, target.id)
+        last_attempt.executions = Delivery::ACTIVEJOB_MAX_ATTEMPTS - 1
+        last_attempt.exception_executions = { "[StandardError]" => Delivery::ACTIVEJOB_MAX_ATTEMPTS - 1 }
+        run_last_attempt = false
+        stub_request(:post, target.url).to_return do
+          if run_last_attempt
+            run_last_attempt = false
+            begin
+              last_attempt.perform_now
+            rescue DispatchJob::ServerError
+              nil
+            end
+          end
+          { status: 503 }
+        end
+        delivery.update!(status: :failed, attempts: Delivery::ACTIVEJOB_MAX_ATTEMPTS - 1)
+        expect(delivery.reload.retry!).to be true
+
+        run_last_attempt = true
+        perform_enqueued_jobs(at: Time.current)
+
+        expect(delivery.reload).to have_attributes(
+          retry_stage: "recurring_job_phase",
+          next_retry_at: be_within(1.second).of(Time.current + 2.hours)
+        )
+        travel(31.seconds)
+        expect { RetryFailedDeliveriesJob.perform_now }.not_to have_enqueued_job(described_class)
+      end
+
       it "moves the delivery to the recurring job phase after the last attempt" do
         described_class.perform_later(delivery.id)
 
