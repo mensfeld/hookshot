@@ -114,6 +114,12 @@ RSpec.describe Delivery do
 
       expect(described_class.retryable).to be_empty
     end
+
+    it "leaves out deliveries whose target is inactive" do
+      create(:delivery, :retryable, target: create(:target, :inactive))
+
+      expect(described_class.retryable).to be_empty
+    end
   end
 
   describe "#retry!" do
@@ -145,6 +151,23 @@ RSpec.describe Delivery do
       expect(exhausted.reload).to be_failed
     end
 
+    it "refuses deliveries whose target is inactive" do
+      delivery = create(:delivery, :retryable, target: create(:target, :inactive))
+
+      expect { expect(delivery.retry!).to be false }.not_to have_enqueued_job(DispatchJob)
+      expect(delivery.reload).to be_failed
+    end
+
+    it "refuses a delivery whose target was deactivated after its copy loaded it" do
+      delivery = create(:delivery, :retryable)
+      stale_copy = described_class.find(delivery.id)
+      expect(stale_copy.target).to be_active
+      delivery.target.update!(active: false)
+
+      expect { expect(stale_copy.retry!).to be false }.not_to have_enqueued_job(DispatchJob)
+      expect(delivery.reload).to be_failed
+    end
+
     it "queues a delivery only once when retried concurrently from stale copies" do
       delivery = create(:delivery, :retryable)
       first_copy = described_class.find(delivery.id)
@@ -160,6 +183,14 @@ RSpec.describe Delivery do
   describe "#retryable?" do
     context "when failed but its target was deleted" do
       let(:delivery) { build(:delivery, :retryable, target: nil) }
+
+      it "returns false" do
+        expect(delivery.retryable?).to be false
+      end
+    end
+
+    context "when failed but its target is inactive" do
+      let(:delivery) { build(:delivery, :retryable, target: build(:target, :inactive)) }
 
       it "returns false" do
         expect(delivery.retryable?).to be false

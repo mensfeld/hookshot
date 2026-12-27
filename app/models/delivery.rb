@@ -33,7 +33,8 @@ class Delivery < ApplicationRecord
   ACTIVEJOB_MAX_ATTEMPTS = 5
 
   scope :recent_24h, -> { where("created_at >= ?", 24.hours.ago) }
-  scope :retryable, -> { failed.where.not(target_id: nil).where("attempts < ?", MAX_TOTAL_ATTEMPTS) }
+  # A NULL target_id never matches the IN subquery, so deliveries of deleted targets stay out
+  scope :retryable, -> { failed.where(target_id: Target.active.select(:id)).where("attempts < ?", MAX_TOTAL_ATTEMPTS) }
   scope :ready_for_retry, lambda {
     where(status: :failed, retry_stage: :recurring_job_phase)
       .where.not(target_id: nil)
@@ -60,9 +61,9 @@ class Delivery < ApplicationRecord
   end
 
   # Checks if the delivery can be retried.
-  # @return [Boolean] true if delivery failed, still has its target and has fewer than MAX_TOTAL_ATTEMPTS
+  # @return [Boolean] true if delivery failed, its target is active and it has fewer than MAX_TOTAL_ATTEMPTS
   def retryable?
-    failed? && target.present? && attempts < MAX_TOTAL_ATTEMPTS
+    failed? && target.present? && target.active? && attempts < MAX_TOTAL_ATTEMPTS
   end
 
   # Checks if the delivery is ready to transition to recurring job phase.

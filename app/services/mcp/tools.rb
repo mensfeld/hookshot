@@ -50,7 +50,8 @@ module Mcp
         properties: {}
       },
       "set_target_active" => {
-        description: "Activate or deactivate a target. Inactive targets receive no new deliveries.",
+        description: "Activate or deactivate a target. Inactive targets receive no new deliveries; deliveries already " \
+          "queued or waiting for a retry are marked failed when their next attempt is due and re-activating does not resend them.",
         properties: { id: { type: "integer" }, active: { type: "boolean" } },
         required: %w[id active]
       },
@@ -81,7 +82,8 @@ module Mcp
         }
       },
       "retry_dispatch" => {
-        description: "Queue a failed delivery for retry. Only failed deliveries with attempts left can be retried.",
+        description: "Queue a failed delivery for retry. Only failed deliveries with attempts left and an active " \
+          "target can be retried.",
         properties: { id: { type: "integer" } },
         required: %w[id]
       }
