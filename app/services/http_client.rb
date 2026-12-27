@@ -47,7 +47,7 @@ class HttpClient
       success?: status_code.between?(200, 299),
       status_code: status_code,
       body: truncate_body(response.body),
-      error: redirect_error(status_code, response["location"])
+      error: status_code.between?(300, 399) ? redirect_error(status_code, response["location"]) : nil
     )
   rescue Timeout::Error => e
     Result.new(success?: false, status_code: nil, body: nil, error: "Timeout: #{e.message}")
@@ -92,12 +92,10 @@ class HttpClient
 
   # Builds the error message for a redirect response. Redirects are not followed, so the message names the status
   # and, when usable, the sanitized Location.
-  # @param status_code [Integer] the response status code
+  # @param status_code [Integer] the 3xx response status code
   # @param location [String, nil] the raw Location header value
-  # @return [String, nil] the message for a 3xx response, nil for any other status
+  # @return [String] the message naming the status and, when usable, the Location
   def redirect_error(status_code, location)
-    return nil unless status_code.between?(300, 399)
-
     target = public_location(location)
     return "redirect (3xx) not followed: #{status_code} (invalid Location)" if target.nil?
     return "redirect (3xx) not followed: #{status_code}" if target.empty?
