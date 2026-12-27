@@ -5,7 +5,7 @@
 # write instead of one per target. Creating the deliveries here keeps bursts of webhooks from queueing on the
 # SQLite write lock long enough for senders to time out.
 class RouteWebhookJob < ApplicationJob
-  # Has its own workers in config/queue.yml, so deliveries to slow targets never hold up routing
+  # Runs on the routing worker in config/queue.yml, so deliveries to slow targets never hold up routing
   queue_as :routing
 
   retry_on StandardError, wait: :polynomially_longer, attempts: 10

@@ -105,9 +105,8 @@ The Solid Queue workers are configured in `config/queue.yml`:
 
 - **Routing**: the `routing` queue matches received webhooks to targets. It has its own worker process with 3 threads,
   so slow targets do not delay it.
-- **Error capture**: the `errors` queue stores application errors. The routing worker claims it only when its
-  routing queue is empty, so slow delivery threads never delay error capture and a burst of errors does not
-  delay routing.
+- **Error capture**: the `errors` queue stores application errors. The routing worker claims routing jobs ahead of
+  queued captures, so slow delivery threads never delay error capture and a burst of errors does not delay routing.
 - **Delivery**: the `default` queue sends webhooks to targets. It has `JOB_CONCURRENCY` worker processes with 8 threads
   each. A delivery holds a thread until the target answers or times out.
 - **Per-target limit**: at most `TARGET_CONCURRENCY` deliveries to one target run at the same time; the others wait

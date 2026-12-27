@@ -3,7 +3,7 @@ default: &default
     - polling_interval: 1
       batch_size: 500
   workers:
-    # claimed only when routing is empty: captures never take a slot from routing
+    # routing is claimed first; a running capture keeps its thread until it ends
     - queues: [ routing, errors ]
       threads: 3
       processes: 1
