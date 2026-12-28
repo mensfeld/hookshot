@@ -126,6 +126,14 @@ RSpec.describe DispatchJob do
         expect(a_request(:post, target.url)
           .with(headers: { "X-Hookshot-Attempt" => "3" })).to have_been_made
       end
+
+      it "clears the next retry time" do
+        delivery.update!(next_retry_at: 1.hour.from_now)
+
+        described_class.perform_now(delivery.id)
+
+        expect(delivery.reload.next_retry_at).to be_nil
+      end
     end
 
     context "with server error (5xx)" do
@@ -267,6 +275,105 @@ RSpec.describe DispatchJob do
           .to_return(status: 503, body: "Service Unavailable")
       end
 
+      it "stores the real wait of each ActiveJob retry, matching the rescheduled job" do
+        # a second delivery in the table, in another phase: the stage read must use this delivery's own row
+        create(:delivery, webhook: webhook, retry_stage: :recurring_job_phase)
+        described_class.perform_later(delivery.id)
+
+        [ 30, 120, 300, 900 ].each do |wait|
+          perform_enqueued_jobs(at: Time.current)
+
+          delivery.reload
+          expect(delivery.next_retry_at.to_f).to be_within(1).of((Time.current + wait).to_f)
+          expect(delivery.next_retry_at.to_f).to be_within(1).of(enqueued_jobs.last[:at])
+
+          travel(wait + 1)
+        end
+      end
+
+      it "counts the wait from the failure, not from the start of the attempt" do
+        stub_request(:post, target.url).to_return do
+          travel 20.seconds
+          { status: 503 }
+        end
+
+        described_class.perform_later(delivery.id)
+        perform_enqueued_jobs(at: Time.current)
+
+        expect(delivery.reload.next_retry_at.to_f).to be_within(1).of(enqueued_jobs.last[:at])
+      end
+
+      it "stores the ActiveJob wait after a manual retry of an earlier attempt" do
+        delivery.update!(status: :failed, attempts: 3)
+        delivery.retry!
+
+        perform_enqueued_jobs(at: Time.current)
+
+        expect(delivery.reload.next_retry_at).to be_within(1.second).of(Time.current + 30.seconds)
+      end
+
+      it "leaves the delivery to ActiveJob while its retry is still queued" do
+        described_class.perform_later(delivery.id)
+        perform_enqueued_jobs(at: Time.current)
+
+        travel 30.minutes
+        expect { RetryFailedDeliveriesJob.perform_now }.not_to change { enqueued_jobs.size }
+      end
+
+      it "stores no retry time when the last execution ends with fewer counted attempts" do
+        # An execution that fails before the attempt is counted adds an execution without an attempt. The fifth
+        # execution then ends with four attempts: ActiveJob has no retry left, so no retry time may be stored.
+        finds = 0
+        allow(Delivery).to receive(:find).and_wrap_original do |original, *args|
+          finds += 1
+          raise ActiveRecord::StatementTimeout, "lock wait timeout" if finds == 1
+
+          original.call(*args)
+        end
+
+        described_class.perform_later(delivery.id)
+        begin
+          perform_enqueued_jobs while enqueued_jobs.any?
+        rescue DispatchJob::ServerError
+          nil
+        end
+
+        expect(Delivery.find_by(id: delivery.id).next_retry_at).to be_nil
+      end
+
+      it "keeps the recurring wait when a manual retry ends after the last ActiveJob attempt" do
+        # Job A runs the last ActiveJob attempt while a manual retry (job B) is in flight: A's request finishes
+        # first and moves the row to the recurring job phase, then B's own attempt ends. B must not replace the
+        # recurring wait with its ActiveJob wait, or the recurring job and ActiveJob both queue a send.
+        last_attempt = described_class.new(delivery.id, target.id)
+        last_attempt.executions = Delivery::ACTIVEJOB_MAX_ATTEMPTS - 1
+        last_attempt.exception_executions = { "[StandardError]" => Delivery::ACTIVEJOB_MAX_ATTEMPTS - 1 }
+        run_last_attempt = false
+        stub_request(:post, target.url).to_return do
+          if run_last_attempt
+            run_last_attempt = false
+            begin
+              last_attempt.perform_now
+            rescue DispatchJob::ServerError
+              nil
+            end
+          end
+          { status: 503 }
+        end
+        delivery.update!(status: :failed, attempts: Delivery::ACTIVEJOB_MAX_ATTEMPTS - 1)
+        expect(delivery.reload.retry!).to be true
+
+        run_last_attempt = true
+        perform_enqueued_jobs(at: Time.current)
+
+        expect(delivery.reload).to have_attributes(
+          retry_stage: "recurring_job_phase",
+          next_retry_at: be_within(1.second).of(Time.current + 2.hours)
+        )
+        travel(31.seconds)
+        expect { RetryFailedDeliveriesJob.perform_now }.not_to have_enqueued_job(described_class)
+      end
+
       it "moves the delivery to the recurring job phase after the last attempt" do
         described_class.perform_later(delivery.id)
 
@@ -277,7 +384,54 @@ RSpec.describe DispatchJob do
         delivery.reload
         expect(delivery.attempts).to eq(Delivery::ACTIVEJOB_MAX_ATTEMPTS)
         expect(delivery.retry_stage).to eq("recurring_job_phase")
+        expect(delivery.next_retry_at).to be_within(1.second).of(Time.current + 1.hour)
         expect(a_request(:post, target.url)).to have_been_made.times(Delivery::ACTIVEJOB_MAX_ATTEMPTS)
+      end
+    end
+
+    context "when the target answers with a redirect" do
+      before do
+        stub_request(:post, target.url)
+          .to_return(status: 302, headers: { "Location" => "https://new.example.com/hook" })
+      end
+
+      it "stores the redirect message and retries without following the redirect" do
+        described_class.perform_later(delivery.id)
+        expect { perform_enqueued_jobs(at: Time.current) }
+          .to have_enqueued_job(described_class).once
+
+        expect(delivery.reload).to have_attributes(
+          status: "failed",
+          status_code: 302,
+          error_message: "redirect (3xx) not followed: 302 https://new.example.com/hook",
+          next_retry_at: be_within(1.second).of(Time.current + 30.seconds)
+        )
+        expect(WebMock).not_to have_requested(:post, "https://new.example.com/hook")
+      end
+    end
+
+    context "when the delivery is deleted during the last ActiveJob attempt" do
+      before do
+        requests = 0
+        stub_request(:post, target.url).to_return do
+          requests += 1
+          if requests == Delivery::ACTIVEJOB_MAX_ATTEMPTS
+            delivery.destroy!
+            webhook.destroy!
+          end
+          { status: 503 }
+        end
+      end
+
+      it "ends quietly with no delivery row and no enqueued job" do
+        described_class.perform_later(delivery.id)
+
+        expect {
+          perform_enqueued_jobs while enqueued_jobs.any?
+        }.not_to raise_error
+
+        expect(enqueued_jobs).to be_empty
+        expect(Delivery.find_by(id: delivery.id)).to be_nil
       end
     end
 
@@ -291,6 +445,21 @@ RSpec.describe DispatchJob do
           .to_return(status: 503, body: "Service Unavailable")
 
         delivery.transition_to_recurring_phase!
+      end
+
+      it "reads the delivery once, because a recurring job phase copy needs no second look" do
+        # The job reads the retry stage from the database only for a copy loaded in the ActiveJob phase; a row
+        # never moves back, so a copy loaded in the recurring job phase is already past that question.
+        reads = []
+        handler = proc do |_name, _started, _finished, _unique_id, payload|
+          reads << payload[:sql] if payload[:sql].start_with?('SELECT "deliveries"')
+        end
+
+        ActiveSupport::Notifications.subscribed(handler, "sql.active_record") do
+          described_class.perform_now(delivery.id)
+        end
+
+        expect(reads.size).to eq(1)
       end
 
       def run_due_retry
@@ -328,6 +497,7 @@ RSpec.describe DispatchJob do
         expect(enqueued_jobs).to be_empty
         expect(delivery.attempts).to eq(Delivery::MAX_TOTAL_ATTEMPTS)
         expect(delivery.status).to eq("failed")
+        expect(delivery.next_retry_at).to be_nil
         expect(delivery).not_to be_retryable
         expect(Delivery.ready_for_retry).not_to include(delivery)
         expect(a_request(:post, target.url)).to have_been_made.times(5)
@@ -347,6 +517,7 @@ RSpec.describe DispatchJob do
         expect(enqueued_jobs).to be_empty
         expect(delivery.status).to eq("success")
         expect(delivery.attempts).to eq(7)
+        expect(delivery.next_retry_at).to be_nil
         expect(a_request(:post, target.url)).to have_been_made.twice
       end
     end

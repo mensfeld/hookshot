@@ -13,6 +13,14 @@ class HttpClient
   # Maximum response body size to store (10KB).
   MAX_RESPONSE_SIZE = 10_000
 
+  # Maximum Location length kept in the redirect error message. The message shows in admin pages and MCP, and the
+  # admin flash travels in the small session cookie.
+  MAX_LOCATION_SIZE = 200
+
+  # The userinfo, query and fragment of a Location. They can carry credentials, so the redirect error message keeps
+  # only the scheme, host, port and path.
+  LOCATION_PRIVATE_PARTS = %r{\A((?:[A-Za-z][A-Za-z0-9+.-]*:)?//)[^/?#@]*@|[?#].*\z}
+
   # Initializes a new HTTP client.
   # @param url [String] target URL to send requests to
   # @param timeout [Integer] limit in seconds for the whole request, from connecting to the last byte of the response
@@ -34,11 +42,12 @@ class HttpClient
     # The explicit class matters: without one, Timeout raises an exception that Net::HTTP does not rescue, and a
     # deadline during the TLS handshake leaves the socket open.
     response = Timeout.timeout(@timeout, Timeout::Error) { http.request(request) }
+    status_code = response.code.to_i
     Result.new(
-      success?: response.code.to_i.between?(200, 299),
-      status_code: response.code.to_i,
+      success?: status_code.between?(200, 299),
+      status_code: status_code,
       body: truncate_body(response.body),
-      error: nil
+      error: status_code.between?(300, 399) ? redirect_error(status_code, response["location"]) : nil
     )
   rescue Timeout::Error => e
     Result.new(success?: false, status_code: nil, body: nil, error: "Timeout: #{e.message}")
@@ -79,5 +88,33 @@ class HttpClient
   def truncate_body(body)
     return nil if body.nil?
     body.truncate(MAX_RESPONSE_SIZE)
+  end
+
+  # Builds the error message for a redirect response. Redirects are not followed, so the message names the status
+  # and, when usable, the sanitized Location.
+  # @param status_code [Integer] the 3xx response status code
+  # @param location [String, nil] the raw Location header value
+  # @return [String] the message naming the status and, when usable, the Location
+  def redirect_error(status_code, location)
+    target = public_location(location)
+    return "redirect (3xx) not followed: #{status_code} (invalid Location)" if target.nil?
+    return "redirect (3xx) not followed: #{status_code}" if target.empty?
+
+    "redirect (3xx) not followed: #{status_code} #{target}"
+  end
+
+  # Sanitizes a Location header value for the redirect error message.
+  # @param location [String, nil] the raw header value
+  # @return [String, nil] the kept part, empty when there is nothing to show, nil when the value cannot be parsed
+  def public_location(location)
+    return "" if location.nil?
+
+    begin
+      URI.parse(location)
+    rescue URI::Error
+      return nil
+    end
+
+    location.gsub(LOCATION_PRIVATE_PARTS, '\1').truncate(MAX_LOCATION_SIZE)
   end
 end

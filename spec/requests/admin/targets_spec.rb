@@ -504,5 +504,34 @@ RSpec.describe "Admin Targets" do
         expect(flash[:alert]).to include("Test failed")
       end
     end
+
+    context "with a redirect test" do
+      before do
+        stub_request(:post, target.url)
+          .to_return(status: 302, headers: { "Location" => "https://new.example.com/hook" })
+      end
+
+      it "redirects with the redirect message as alert" do
+        post "/admin/targets/#{target.id}/test", headers: auth_headers
+
+        expect(response).to redirect_to(admin_targets_path)
+        expect(flash[:alert]).to include("Test failed: redirect (3xx) not followed: 302 https://new.example.com/hook")
+      end
+    end
+
+    context "with a redirect test whose Location is very long" do
+      before do
+        stub_request(:post, target.url)
+          .to_return(status: 302, headers: { "Location" => "https://new.example.com/" + ("x" * 100_000) })
+      end
+
+      it "redirects with a capped alert" do
+        post "/admin/targets/#{target.id}/test", headers: auth_headers
+
+        expect(response).to redirect_to(admin_targets_path)
+        expect(flash[:alert]).to include("Test failed: redirect (3xx) not followed: 302 https://new.example.com/")
+        expect(flash[:alert].length).to be < 4_096
+      end
+    end
   end
 end

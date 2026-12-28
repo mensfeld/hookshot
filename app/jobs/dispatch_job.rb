@@ -1,12 +1,12 @@
 # frozen_string_literal: true
 
 # Dispatches a webhook delivery to its target endpoint.
-# Handles retries with exponential backoff for server errors.
+# Handles retries with exponential backoff for failed deliveries.
 class DispatchJob < ApplicationJob
   # Raised when a client error (4xx) response is received.
   class ClientError < StandardError; end
 
-  # Raised when a server error (5xx) response is received.
+  # Raised when the delivery failed and should be retried: a server error (5xx), a redirect (3xx) or no response.
   class ServerError < StandardError; end
 
   queue_as :default
@@ -21,10 +21,12 @@ class DispatchJob < ApplicationJob
     key: ->(_delivery_id, target_id = nil) { target_id }
 
   retry_on StandardError, attempts: Delivery::ACTIVEJOB_MAX_ATTEMPTS, wait: lambda { |executions|
-    Delivery::RETRY_SCHEDULE[executions - 1] || 30.seconds
+    Delivery.activejob_retry_wait(executions)
   } do |job, exception|
     # This block runs after all retry attempts are exhausted
-    delivery = Delivery.find(job.arguments.first)
+    # A purge during the last attempt leaves no row to transition
+    delivery = Delivery.find_by(id: job.arguments.first)
+    next unless delivery
 
     # Transition to recurring job phase if we've exhausted ActiveJob attempts
     if delivery.ready_for_recurring_phase?
@@ -120,8 +122,15 @@ class DispatchJob < ApplicationJob
   # @param result [HttpClient::Result] the HTTP response result
   # @return [void]
   def update_delivery(delivery, result)
-    # Without a next_retry_at, RetryFailedDeliveriesJob does not pick up a delivery in the recurring job phase
-    delivery.next_retry_at = nil if client_error?(result)
+    # The recurring job phase keeps the time set at the attempt start; after the last ActiveJob attempt the
+    # give-up block sets the first recurring wait
+    if result.success? || client_error?(result)
+      # Without a next_retry_at, RetryFailedDeliveriesJob does not pick up a delivery in the recurring job phase
+      delivery.next_retry_at = nil
+    elsif activejob_retry_coming?(delivery)
+      # The time retry_on reschedules this job for; ActiveJob counts the wait from this failure, after the request
+      delivery.next_retry_at = Time.current + Delivery.activejob_retry_wait(executions)
+    end
 
     delivery.update!(
       status: result.success? ? :success : :failed,
@@ -130,6 +139,19 @@ class DispatchJob < ApplicationJob
       error_message: result.error,
       dispatched_at: Time.current
     )
+  end
+
+  # Whether ActiveJob still owns the next attempt of this delivery: this job has an execution left, and the row
+  # is still in the ActiveJob phase. The phase of a copy loaded in the ActiveJob phase is read from the database,
+  # not from that copy: a manual retry can run its own attempt during this request and move the row to the
+  # recurring job phase. Storing the ActiveJob wait then would make the recurring job and ActiveJob queue a send
+  # each. A copy loaded in the recurring job phase needs no read: nothing moves a row back.
+  # @param delivery [Delivery] the delivery just attempted
+  # @return [Boolean] true when this job's retry_on reschedules the next attempt
+  def activejob_retry_coming?(delivery)
+    return false if delivery.recurring_job_phase? || executions >= Delivery::ACTIVEJOB_MAX_ATTEMPTS
+
+    Delivery.where(id: delivery.id).pick(:retry_stage) == "activejob_phase"
   end
 
   # Checks whether the response is a client error.

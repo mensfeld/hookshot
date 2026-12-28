@@ -377,9 +377,11 @@ Headers sent by the original sender (e.g. `X-GitHub-Event`) are not forwarded.
 Failed deliveries are retried with exponential backoff:
 
 - Up to 10 attempts over roughly 40 hours
-- Increasing delay between retries
+- Increasing delay between retries: 30 seconds, 2, 5 and 15 minutes, then 1, 2, 4, 8 and 24 hours
 - Client errors (4xx) are not retried
 - Server errors (5xx) and timeouts are retried
+- Redirects (3xx) are not followed: the delivery fails with the redirect in its error message and is retried
+  like a server error
 
 A delivery is never sent while its target is inactive. When its next attempt comes due, it is marked failed with
 "Target was inactive" and gets no further automatic retries; re-activating the target does not resend it. A delivery

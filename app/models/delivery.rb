@@ -10,20 +10,21 @@ class Delivery < ApplicationRecord
   enum :status, { pending: 0, success: 1, failed: 2, filtered: 3 }
   enum :retry_stage, { activejob_phase: 0, recurring_job_phase: 1 }
 
-  # Retry schedule: 10 attempts over ~40 hours:
-  # - Attempts 1-5: ActiveJob phase (30s, 2m, 5m, 15m, 30m)
-  # - Attempts 6-10: Recurring job phase (1h, 2h, 4h, 8h, 24h)
+  # Retry schedule: 10 attempts over ~40 hours. Each entry is the wait before the next attempt:
+  # - Attempts 1-5: ActiveJob phase, waits before attempts 2-5 (30s, 2m, 5m, 15m)
+  # - Attempts 6-10: recurring job phase, waits before attempts 6-10 (1h, 2h, 4h, 8h, 24h)
+  # The 30 minute entry is never waited: after attempt 5 the recurring job phase takes over with the 1 hour wait.
   RETRY_SCHEDULE = [
-    30.seconds,    # Attempt 1
-    2.minutes,     # Attempt 2
-    5.minutes,     # Attempt 3
-    15.minutes,    # Attempt 4
-    30.minutes,    # Attempt 5
-    1.hour,        # Attempt 6
-    2.hours,       # Attempt 7
-    4.hours,       # Attempt 8
-    8.hours,       # Attempt 9
-    24.hours       # Attempt 10
+    30.seconds,    # Before attempt 2
+    2.minutes,     # Before attempt 3
+    5.minutes,     # Before attempt 4
+    15.minutes,    # Before attempt 5
+    30.minutes,    # Never waited
+    1.hour,        # Before attempt 6
+    2.hours,       # Before attempt 7
+    4.hours,       # Before attempt 8
+    8.hours,       # Before attempt 9
+    24.hours       # Before attempt 10
   ].freeze
 
   # Maximum number of retry attempts before giving up
@@ -42,22 +43,33 @@ class Delivery < ApplicationRecord
       .where("attempts < ?", MAX_TOTAL_ATTEMPTS)
   }
 
-  # Increments the delivery attempt counter and calculates next retry time.
+  class << self
+    # The wait ActiveJob applies after an execution of the ActiveJob phase.
+    # @param executions [Integer] the number of executions so far, 1 to ACTIVEJOB_MAX_ATTEMPTS - 1
+    # @return [ActiveSupport::Duration] the wait before the next attempt
+    def activejob_retry_wait(executions)
+      RETRY_SCHEDULE[executions - 1]
+    end
+  end
+
+  # Increments the delivery attempt counter and schedules the next retry.
+  # In the ActiveJob phase the job stores the real wait after the attempt, from its own execution count.
   # @return [Boolean] true if the record was saved successfully
   def increment_attempts!
     self.attempts += 1
     self.last_retry_at = Time.current
-    calculate_next_retry!
+    if recurring_job_phase?
+      calculate_next_retry!
+    else
+      self.next_retry_at = nil
+    end
     save!
   end
 
   # Calculates and sets the next retry timestamp based on current attempts.
-  # @return [Time, nil] the next retry time or nil if no more retries
+  # @return [Time, nil] the next retry time, nil when no retry is coming
   def calculate_next_retry!
-    return unless attempts < MAX_TOTAL_ATTEMPTS
-
-    delay = RETRY_SCHEDULE[attempts] || RETRY_SCHEDULE.last
-    self.next_retry_at = Time.current + delay
+    self.next_retry_at = attempts < MAX_TOTAL_ATTEMPTS ? Time.current + RETRY_SCHEDULE[attempts] : nil
   end
 
   # Checks if the delivery can be retried.
