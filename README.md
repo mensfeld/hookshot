@@ -45,7 +45,7 @@ Then:
 
 ## Requirements
 
-- Ruby 4.0 (`.ruby-version` and CI use 4.0.7)
+- Ruby 4.1 (`.ruby-version` and CI use 4.1.0)
 - SQLite 3
 - Node.js (for Tailwind CSS compilation)
 

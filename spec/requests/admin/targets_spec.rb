@@ -520,9 +520,10 @@ RSpec.describe "Admin Targets" do
     end
 
     context "with a redirect test whose Location is very long" do
+      # Net::HTTP of Ruby 4.1 rejects header values over 64 KB
       before do
         stub_request(:post, target.url)
-          .to_return(status: 302, headers: { "Location" => "https://new.example.com/" + ("x" * 100_000) })
+          .to_return(status: 302, headers: { "Location" => "https://new.example.com/" + ("x" * 50_000) })
       end
 
       it "redirects with a capped alert" do

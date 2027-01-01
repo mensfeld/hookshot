@@ -1,19 +1,22 @@
 # frozen_string_literal: true
 
-require 'simplecov'
+# Coverage runs only on Ruby 4.1. The Gemfile does not install SimpleCov on other versions
+if RUBY_ENGINE == 'ruby' && RUBY_VERSION.start_with?('4.1.')
+  require 'simplecov'
 
-SimpleCov.start 'rails' do
-  enable_coverage :branch
-  minimum_coverage line: 85, branch: 85
+  SimpleCov.start 'rails' do
+    enable_coverage :branch
+    minimum_coverage line: 85, branch: 85
 
-  skip '/spec/'
-  skip '/config/'
-  skip '/db/'
+    skip '/spec/'
+    skip '/config/'
+    skip '/db/'
 
-  group 'Models', 'app/models'
-  group 'Controllers', 'app/controllers'
-  group 'Services', 'app/services'
-  group 'Jobs', 'app/jobs'
+    group 'Models', 'app/models'
+    group 'Controllers', 'app/controllers'
+    group 'Services', 'app/services'
+    group 'Jobs', 'app/jobs'
+  end
 end
 
 # This file is copied to spec/ when you run 'rails generate rspec:install'
