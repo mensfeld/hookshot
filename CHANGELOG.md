@@ -10,6 +10,7 @@
 - [Fix] A delivery to a target that answers with a redirect (3xx) no longer records an empty error: the delivery and the target's test result show the status and the redirect target without its credentials, query or fragment, e.g. "redirect (3xx) not followed: 302 https://new.example.com/hook". Redirects are still not followed and retried like other failures.
 - [Fix] The next retry time of a delivery (shown by the MCP tools) now holds the real time of the next attempt instead of one stage ahead, and is empty when no retry is coming: after a success or after the last attempt.
 - [Fix] Deleting a webhook while the last automatic attempt of one of its deliveries is in flight no longer ends that attempt as a failed background job: it ends quietly.
+- [Fix] A manual retry replaces the automatic retry that a delivery is waiting for. Previously both stayed queued: the target could receive the same webhook twice, and a failing delivery used up its 10 attempts in minutes instead of about 40 hours. Run `bin/rails db:migrate`.
 - [Maintenance] Ruby 4.0.10, also pinned in the Docker image (previously the floating `ruby:4.0-slim` tag). Puma 8.1.2 fixes five advisories in 8.0.2 (GHSA-m5xw-3hrw-qcmf, GHSA-r885-m39c-939g, GHSA-rf6g-xhmp-gm7v, GHSA-x646-wp7c-h9mg, GHSA-xw3h-pgr9-3vg7); the lint tools' dependencies are updated too.
 
 ## 1.5.0 (2026-11-09)

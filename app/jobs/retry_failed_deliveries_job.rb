@@ -12,7 +12,7 @@ class RetryFailedDeliveriesJob < ApplicationJob
     processed_count = 0
 
     deliveries.find_each do |delivery|
-      delivery.reset_for_retry!
+      next unless delivery.reset_for_retry!
       DispatchJob.perform_later(delivery.id, delivery.target_id)
       Rails.logger.info "[RetryFailedDeliveriesJob] Scheduled retry for delivery #{delivery.id} (attempt #{delivery.attempts + 1}/#{Delivery::MAX_TOTAL_ATTEMPTS})"
       processed_count += 1

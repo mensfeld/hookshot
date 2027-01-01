@@ -31,6 +31,25 @@ RSpec.describe RetryFailedDeliveriesJob do
         }.to have_enqueued_job(DispatchJob).with(ready_delivery.id, ready_delivery.target_id)
       end
 
+      it "skips a delivery a manual retry ended while the job worked through its batch" do
+        other = create(:delivery,
+          status: :failed,
+          retry_stage: :recurring_job_phase,
+          next_retry_at: 1.hour.ago,
+          attempts: 6)
+        # The job loads its batch first; a manual retry ends `other` before the job reaches its row.
+        allow(DispatchJob).to receive(:perform_later).and_wrap_original do |original, *args|
+          other.update!(status: :success) if args[0] == ready_delivery.id
+          original.call(*args)
+        end
+
+        described_class.perform_now
+
+        expect(ready_delivery.reload.status).to eq("pending")
+        expect(other.reload.status).to eq("success")
+        expect(enqueued_jobs.size).to eq(1)
+      end
+
       it "logs scheduled retry with attempt number" do
         allow(Rails.logger).to receive(:info)
 

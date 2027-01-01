@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_12_160000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_090000) do
   create_table "deliveries", force: :cascade do |t|
     t.integer "attempts", default: 0, null: false
     t.datetime "created_at", null: false
@@ -25,6 +25,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_12_160000) do
     t.integer "target_id"
     t.datetime "updated_at", null: false
     t.integer "webhook_id", null: false
+    t.string "dispatch_job_id"
     t.index ["created_at"], name: "index_deliveries_on_created_at"
     t.index ["status", "next_retry_at"], name: "index_deliveries_on_failed_with_retry", where: "status = 2 AND next_retry_at IS NOT NULL"
     t.index ["status"], name: "index_deliveries_on_status"

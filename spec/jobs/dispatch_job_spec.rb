@@ -345,6 +345,7 @@ RSpec.describe DispatchJob do
         # Job A runs the last ActiveJob attempt while a manual retry (job B) is in flight: A's request finishes
         # first and moves the row to the recurring job phase, then B's own attempt ends. B must not replace the
         # recurring wait with its ActiveJob wait, or the recurring job and ActiveJob both queue a send.
+        # Both jobs were queued before the upgrade that added dispatch_job_id, so neither stops for the other.
         last_attempt = described_class.new(delivery.id, target.id)
         last_attempt.executions = Delivery::ACTIVEJOB_MAX_ATTEMPTS - 1
         last_attempt.exception_executions = { "[StandardError]" => Delivery::ACTIVEJOB_MAX_ATTEMPTS - 1 }
@@ -360,8 +361,8 @@ RSpec.describe DispatchJob do
           end
           { status: 503 }
         end
-        delivery.update!(status: :failed, attempts: Delivery::ACTIVEJOB_MAX_ATTEMPTS - 1)
-        expect(delivery.reload.retry!).to be true
+        delivery.update!(status: :pending, attempts: Delivery::ACTIVEJOB_MAX_ATTEMPTS - 1)
+        described_class.perform_later(delivery.id, target.id)
 
         run_last_attempt = true
         perform_enqueued_jobs(at: Time.current)
