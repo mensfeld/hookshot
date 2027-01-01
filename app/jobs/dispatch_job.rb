@@ -49,6 +49,8 @@ class DispatchJob < ApplicationJob
   def perform(delivery_id, _target_id = nil)
     delivery = Delivery.find(delivery_id)
     return if delivery.success? || delivery.filtered?
+    # A manual retry replaced this job while it waited: only the newer job sends
+    return if delivery.dispatch_job_id && delivery.dispatch_job_id != job_id
 
     reason = skip_reason(delivery)
     if reason

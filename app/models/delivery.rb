@@ -95,24 +95,39 @@ class Delivery < ApplicationRecord
     save!
   end
 
-  # Resets the delivery status to pending for retry.
+  # Resets the delivery status to pending for retry, and frees it from the job of an earlier manual retry.
   # @return [Boolean] true if reset was successful
   def reset_for_retry!
-    update!(status: :pending)
+    update!(status: :pending, dispatch_job_id: nil)
   end
 
   # Queues a manual retry of a failed delivery. The delivery is claimed with a conditional update, so concurrent
-  # retries (a double click, overlapping bulk retries) queue it only once.
-  # @return [Boolean] true if the retry was queued, false if the delivery is not (or no longer) retryable
+  # retries (a double click, overlapping bulk retries) queue it only once. The claim also stores the new job's ID, so
+  # a job still waiting for an automatic retry stops instead of sending the delivery too.
+  # @return [Boolean] true if the retry was queued, false if the delivery is not (or no longer) retryable,
+  #   or the queue did not take the job
   def retry!
     return false unless retryable?
 
-    claimed = self.class.retryable.where(id: id).update_all(status: self.class.statuses[:pending], updated_at: Time.current)
+    job = DispatchJob.new(id, target_id)
+    claimed = self.class.retryable.where(id: id)
+      .update_all(status: self.class.statuses[:pending], dispatch_job_id: job.job_id, updated_at: Time.current)
     return false if claimed.zero?
 
     self.status = :pending
-    clear_attribute_change(:status)
-    DispatchJob.perform_later(id, target_id)
-    true
+    self.dispatch_job_id = job.job_id
+    clear_attribute_changes(%i[status dispatch_job_id])
+    enqueued = false
+    begin
+      enqueued = true if job.enqueue
+    ensure
+      unless enqueued
+        # The queue did not take the job: free the delivery so a job waiting from an automatic retry still sends
+        self.class.where(id: id).update_all(dispatch_job_id: nil)
+        self.dispatch_job_id = nil
+        clear_attribute_change(:dispatch_job_id)
+      end
+    end
+    enqueued
   end
 end
