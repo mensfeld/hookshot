@@ -145,6 +145,7 @@ RSpec.describe Delivery do
       expect { expect(delivery.retry!).to be true }.to have_enqueued_job(DispatchJob).with(delivery.id, delivery.target_id)
       expect(delivery).to be_pending
       expect(delivery).not_to be_changed
+      expect(delivery.dispatch_job_id).to eq(enqueued_jobs.first["job_id"])
       expect(delivery.reload).to be_pending
     end
 
@@ -337,12 +338,22 @@ RSpec.describe Delivery do
   end
 
   describe "#reset_for_retry!" do
-    let(:delivery) { create(:delivery, status: :failed) }
+    let(:delivery) do
+      create(:delivery, status: :failed, retry_stage: :recurring_job_phase, next_retry_at: 1.hour.ago, attempts: 6)
+    end
 
-    it "resets status to pending" do
-      expect { delivery.reset_for_retry! }
-        .to change { delivery.reload.status }
-        .from("failed").to("pending")
+    it "resets status to pending and frees the delivery from an earlier manual retry's job" do
+      delivery.update!(dispatch_job_id: "old-job-id")
+
+      expect(delivery.reset_for_retry!).to be true
+      expect(delivery.reload).to have_attributes(status: "pending", dispatch_job_id: nil)
+    end
+
+    it "returns false and leaves the row alone when a manual retry already ended the delivery" do
+      delivery.update!(status: :success)
+
+      expect(delivery.reset_for_retry!).to be false
+      expect(delivery.reload.status).to eq("success")
     end
   end
 

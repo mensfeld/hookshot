@@ -90,28 +90,104 @@ RSpec.describe DispatchJob do
       delivery.reload
     end
 
-    it "leaves the waiting automatic retry in charge when enqueuing raises" do
+    it "puts the delivery back for the waiting automatic retry when enqueuing raises" do
       allow(ActiveJob::Base.queue_adapter).to receive(:enqueue)
         .once.and_raise(ActiveRecord::StatementTimeout, "lock wait timeout")
 
       expect { delivery.retry! }.to raise_error(ActiveRecord::StatementTimeout)
-      expect(delivery.reload).to have_attributes(status: "pending", dispatch_job_id: nil)
+      expect(delivery).to have_attributes(status: "failed", dispatch_job_id: nil)
+      expect(delivery).not_to be_changed
+      expect(delivery.reload).to have_attributes(status: "failed", dispatch_job_id: nil)
 
       travel 21.seconds
       run_due
       expect(delivery.reload.attempts).to eq(2)
     end
 
-    it "leaves the waiting automatic retry in charge when the queue refuses the job" do
+    it "puts the delivery back for the waiting automatic retry when the queue refuses the job" do
       allow(ActiveJob::Base.queue_adapter).to receive(:enqueue)
         .once.and_raise(ActiveJob::EnqueueError, "queue down")
 
       expect(delivery.retry!).to be false
-      expect(delivery.reload).to have_attributes(status: "pending", dispatch_job_id: nil)
+      expect(delivery).to have_attributes(status: "failed", dispatch_job_id: nil)
+      expect(delivery).not_to be_changed
+      expect(delivery.reload).to have_attributes(status: "failed", dispatch_job_id: nil)
 
       travel 21.seconds
       run_due
       expect(delivery.reload.attempts).to eq(2)
+    end
+
+    it "leaves the delivery retryable when the automatic retry came due while the queue refused the job" do
+      older = enqueued_jobs.find { |job| job["executions"] == 1 }
+      refused = false
+      allow(ActiveJob::Base.queue_adapter).to receive(:enqueue).and_wrap_original do |original, *args|
+        unless refused
+          refused = true
+          ActiveJob::Base.execute(older.except(:job, :args, :queue, :at, :priority))
+          raise ActiveJob::EnqueueError, "queue down"
+        end
+        original.call(*args)
+      end
+
+      expect(delivery.retry!).to be false
+      expect(delivery.reload).to have_attributes(status: "failed", attempts: 1, dispatch_job_id: nil)
+
+      expect(delivery.reload.retry!).to be true
+      run_due
+      expect(delivery.reload.attempts).to eq(2)
+    end
+
+    it "keeps the earlier manual retry in charge when a second manual retry is refused" do
+      delivery.retry!
+      run_due
+      expect(delivery.reload.attempts).to eq(2)
+      first_job_id = enqueued_jobs.max_by { |job| job["scheduled_at"] }["job_id"]
+
+      travel 5.seconds
+      allow(ActiveJob::Base.queue_adapter).to receive(:enqueue)
+        .once.and_raise(ActiveRecord::StatementTimeout, "lock wait timeout")
+      expect { delivery.reload.retry! }.to raise_error(ActiveRecord::StatementTimeout)
+      expect(delivery.reload.dispatch_job_id).to eq(first_job_id)
+
+      travel 31.seconds
+      run_due
+      expect(delivery.reload.attempts).to eq(3)
+      expect(WebMock).to have_requested(:post, target.url).times(3)
+    end
+
+    it "leaves the row alone when the job got through although the queue reported an error" do
+      allow(ActiveJob::Base.queue_adapter).to receive(:enqueue).once do
+        Delivery.find(delivery.id).update!(status: :success)
+        raise ActiveJob::EnqueueError, "queue down"
+      end
+
+      expect(delivery.retry!).to be false
+      expect(delivery.reload.status).to eq("success")
+    end
+  end
+
+  describe "a manual retry the queue does not take in the recurring phase" do
+    let(:delivery) do
+      create(:delivery, target: target, status: :failed, attempts: 6, retry_stage: :recurring_job_phase,
+        next_retry_at: 1.hour.ago)
+    end
+
+    it "leaves the delivery to the recurring job when the queue refuses the manual job" do
+      stub_request(:post, target.url).to_return(status: 503)
+      refused = false
+      allow(ActiveJob::Base.queue_adapter).to receive(:enqueue).and_wrap_original do |original, *args|
+        unless refused
+          refused = true
+          raise ActiveRecord::StatementTimeout, "lock wait timeout"
+        end
+        original.call(*args)
+      end
+
+      expect { delivery.retry! }.to raise_error(ActiveRecord::StatementTimeout)
+      expect(delivery.reload).to have_attributes(status: "failed", dispatch_job_id: nil)
+
+      expect { RetryFailedDeliveriesJob.perform_now }.to have_enqueued_job(DispatchJob).with(delivery.id, target.id)
     end
   end
 end

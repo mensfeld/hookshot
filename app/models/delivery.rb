@@ -95,10 +95,14 @@ class Delivery < ApplicationRecord
     save!
   end
 
-  # Resets the delivery status to pending for retry, and frees it from the job of an earlier manual retry.
+  # Resets a delivery that is still due for the recurring job to pending, and frees it from the job of an
+  # earlier manual retry. The reset is a conditional claim: a delivery a manual retry already handled while
+  # the recurring job worked through its batch is left alone.
   # @return [Boolean] true if reset was successful
   def reset_for_retry!
-    update!(status: :pending, dispatch_job_id: nil)
+    claimed = self.class.ready_for_retry.where(id: id)
+      .update_all(status: self.class.statuses[:pending], dispatch_job_id: nil, updated_at: Time.current)
+    claimed.positive?
   end
 
   # Queues a manual retry of a failed delivery. The delivery is claimed with a conditional update, so concurrent
@@ -110,6 +114,7 @@ class Delivery < ApplicationRecord
     return false unless retryable?
 
     job = DispatchJob.new(id, target_id)
+    previous = dispatch_job_id
     claimed = self.class.retryable.where(id: id)
       .update_all(status: self.class.statuses[:pending], dispatch_job_id: job.job_id, updated_at: Time.current)
     return false if claimed.zero?
@@ -122,10 +127,13 @@ class Delivery < ApplicationRecord
       enqueued = true if job.enqueue
     ensure
       unless enqueued
-        # The queue did not take the job: free the delivery so a job waiting from an automatic retry still sends
-        self.class.where(id: id).update_all(dispatch_job_id: nil)
-        self.dispatch_job_id = nil
-        clear_attribute_change(:dispatch_job_id)
+        # The queue did not take the job: put the row back as it was, so the job that waited before the
+        # retry still sends the delivery and a new click is possible
+        self.class.pending.where(id: id, dispatch_job_id: job.job_id)
+          .update_all(status: self.class.statuses[:failed], dispatch_job_id: previous)
+        self.status = :failed
+        self.dispatch_job_id = previous
+        clear_attribute_changes(%i[status dispatch_job_id])
       end
     end
     enqueued
