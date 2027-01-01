@@ -165,6 +165,16 @@ RSpec.describe DispatchJob do
       expect(delivery.retry!).to be false
       expect(delivery.reload.status).to eq("success")
     end
+
+    it "leaves the row to a newer manual retry although the queue reported an error" do
+      allow(ActiveJob::Base.queue_adapter).to receive(:enqueue).once do
+        Delivery.find(delivery.id).update!(status: :pending, dispatch_job_id: "newer-job-id")
+        raise ActiveJob::EnqueueError, "queue down"
+      end
+
+      expect(delivery.retry!).to be false
+      expect(delivery.reload).to have_attributes(status: "pending", dispatch_job_id: "newer-job-id")
+    end
   end
 
   describe "a manual retry the queue does not take in the recurring phase" do

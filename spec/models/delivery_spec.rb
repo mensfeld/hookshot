@@ -349,6 +349,13 @@ RSpec.describe Delivery do
       expect(delivery.reload).to have_attributes(status: "pending", dispatch_job_id: nil)
     end
 
+    it "returns false and keeps the schedule when a manual retry failed and set the next wait" do
+      Delivery.find(delivery.id).update!(attempts: 7, next_retry_at: 4.hours.from_now, dispatch_job_id: "manual-job-id")
+
+      expect(delivery.reset_for_retry!).to be false
+      expect(delivery.reload).to have_attributes(status: "failed", dispatch_job_id: "manual-job-id")
+    end
+
     it "returns false and leaves the row alone when a manual retry already ended the delivery" do
       delivery.update!(status: :success)
 
